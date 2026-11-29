@@ -180,9 +180,7 @@ export default function Landing({ centerFormOnLanding }: { centerFormOnLanding: 
                     agentsMap={agentsMap}
                     conversation={conversation}
                     endpointsConfig={endpointsConfig}
-                    containerClassName={containerClassName}
                     context="landing"
-                    className="text-text-primary h-2/3 w-2/3"
                     size={41}
                   />
                 )}

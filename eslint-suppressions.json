@@ -98,7 +98,7 @@
   },
   "client/src/components/Chat/Landing.tsx": {
     "shadcn/no-restyle": {
-      "count": 14
+      "count": 10
     },
     "shadcn/require-static-classes": {
       "count": 2

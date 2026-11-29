@@ -35,6 +35,8 @@ jest.mock('~/server/services/Files/process', () => ({
   processAgentFileUpload: jest.fn(),
 }));
 
+jest.mock('~/server/services/Files/OpenAI', () => ({ getOpenAIFileStream: jest.fn() }));
+
 jest.mock('~/server/services/Files/strategies', () => ({
   getStrategyFunctions: jest.fn(() => ({})),
 }));

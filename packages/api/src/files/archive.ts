@@ -148,6 +148,7 @@ async function getImageCopy(
   req: Request,
   file: ArchivedFile,
   deps: Dependencies & ImageStorage,
+  operation: 'read' | 'delete',
 ): Promise<ImageCopy | undefined> {
   const {
     config,
@@ -198,7 +199,9 @@ async function getImageCopy(
         parsed.userId === owner &&
         (parsed.tenantId ?? null) === (file.tenantId?.toString() ?? null) &&
         (source === FileSources.cloudfront || (!parsed.useInlinePath && !parsed.storageRegion)) &&
-        (parsed.storageRegion ? parsed.storageRegion === region : !cdn?.includeRegionInPath) &&
+        (parsed.storageRegion
+          ? operation === 'read' || parsed.storageRegion === region
+          : !cdn?.includeRegionInPath) &&
         (storageRegion == null || storageRegion === parsed.storageRegion) &&
         (storageKey == null || storageKey === key) &&
         isImageName(parsed.fileName)
@@ -397,7 +400,7 @@ export function createArchiveFileHandlers(
   return {
     async deleteOpenAIFile(req, file, _client, onDelete) {
       assertOwner(req, file);
-      const copy = await getImageCopy(req, file, deps);
+      const copy = await getImageCopy(req, file, deps, 'delete');
       const client = deps.createClient(await getConnection(req, file, deps, !!copy));
       onDelete?.();
       if (copy) {
@@ -433,7 +436,7 @@ export function createArchiveFileHandlers(
     },
     async getOpenAIFileStream(req, file) {
       assertOwner(req, file);
-      const copy = await getImageCopy(req, file, deps);
+      const copy = await getImageCopy(req, file, deps, 'read');
       if (copy) {
         return deps.adapters[copy.source].getDownloadStream(req, copy.storageKey ?? copy.filepath);
       }

@@ -27,7 +27,6 @@ const renderIcon = (conversation: TConversation) =>
       conversation={conversation}
       endpointsConfig={endpointsConfig}
       agentsMap={agentsMap}
-      className="text-text-primary h-2/3 w-2/3"
       context="landing"
       size={41}
     />,

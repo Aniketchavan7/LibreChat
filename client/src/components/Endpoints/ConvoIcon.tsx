@@ -37,17 +37,13 @@ export default function ConvoIcon({
   conversation,
   endpointsConfig,
   agentsMap,
-  className = '',
-  containerClassName = '',
   context,
   size,
 }: {
   conversation: t.TConversation | t.TPreset | null;
   endpointsConfig: t.TEndpointsConfig;
   agentsMap: t.TAgentsMap | undefined;
-  containerClassName?: string;
   context?: 'message' | 'nav' | 'landing' | 'menu-item';
-  className?: string;
   size?: number;
 }) {
   const iconURL = conversation?.iconURL ?? '';
@@ -73,6 +69,8 @@ export default function ConvoIcon({
     );
   }
 
+  const landing = context === 'landing';
+  const className = landing ? 'h-2/3 w-2/3' : '';
   const renderArt = () => {
     if (isAgent) {
       return (
@@ -89,10 +87,19 @@ export default function ConvoIcon({
         provider={provider}
         model={conversation?.model}
         size={size != null ? Math.round(size * artScale) : undefined}
-        className={className}
       />
     );
   };
 
-  return <div className={containerClassName}>{endpoint !== '' && renderArt()}</div>;
+  return (
+    <div
+      className={
+        landing
+          ? 'bg-presentation text-text-primary relative flex h-full items-center justify-center rounded-full'
+          : undefined
+      }
+    >
+      {endpoint !== '' && renderArt()}
+    </div>
+  );
 }
