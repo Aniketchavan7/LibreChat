@@ -237,11 +237,6 @@
       "count": 5
     }
   },
-  "client/src/components/Endpoints/ConvoIcon.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
   "client/src/components/Endpoints/MinimalIcon.tsx": {
     "shadcn/require-static-classes": {
       "count": 1
