@@ -197,9 +197,9 @@ describe('createDeleteFileWithSecondaryStorage', () => {
   it('keeps a file recoverable when archive credentials cannot be resolved', async () => {
     const { primary, remove, fileStorage } = setup(FileSources.openai);
     primary.mockRejectedValue(new Error('Archived file storage is unavailable'));
-    await expect(
-      remove(req, { ...file, embedded: false, metadata: { codeEnvRef: undefined } }),
-    ).rejects.toThrow('Archived file storage is unavailable');
+    await expect(remove(req, { ...file, embedded: false })).rejects.toThrow(
+      'Archived file storage is unavailable',
+    );
     expect(fileStorage.releaseFileDeletion).toHaveBeenCalledWith(
       expect.objectContaining({ retainDeletion: false }),
     );

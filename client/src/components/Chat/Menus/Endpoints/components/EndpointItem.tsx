@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
+import { Spinner } from '@librechat/client';
 import { VisuallyHidden } from '@ariakit/react';
 import { CheckCircle2, SettingsIcon } from 'lucide-react';
-import { Spinner, TooltipAnchor } from '@librechat/client';
 import { EModelEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
 import type { TModelSpec } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';

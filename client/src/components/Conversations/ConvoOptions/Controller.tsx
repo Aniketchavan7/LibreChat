@@ -6,7 +6,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { QueryKeys, dataService, isRetiredEndpoint } from 'librechat-data-provider';
 import { sideChatAtom, sideChatBesideAtom, sideChatRequestAtom } from '@librechat/chat/react';
 import type { MouseEvent, MutableRefObject } from 'react';
-import type { TMessage } from 'librechat-data-provider';
 import {
   useDeleteConversationMutation,
   useArchiveConvoMutation,

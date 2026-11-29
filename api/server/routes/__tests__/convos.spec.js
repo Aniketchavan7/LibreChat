@@ -938,12 +938,21 @@ describe('Convos Routes', () => {
   });
 
   describe('DELETE /', () => {
+    it('rejects retired provider thread IDs without deleting local conversations', async () => {
+      const response = await request(app)
+        .delete('/api/convos')
+        .send({ arg: { thread_id: 'thread-abc', endpoint: 'assistants' } });
+
+      expect(response.status).toBe(400);
+      expect(deleteConvos).not.toHaveBeenCalled();
+    });
+
     it('fences the owner when DELETE / is called without a conversation filter', async () => {
       deleteConvos.mockResolvedValue({ deletedCount: 3, conversationIds: ['a', 'b', 'c'] });
 
       const response = await request(app)
         .delete('/api/convos')
-        .send({ arg: { thread_id: 'thread-abc' } });
+        .send({ arg: { source: 'clear' } });
 
       expect(response.status).toBe(201);
       /** An empty filter deletes everything, so it takes the same admission fence. */
@@ -975,7 +984,7 @@ describe('Convos Routes', () => {
 
       const response = await request(app)
         .delete('/api/convos')
-        .send({ arg: { thread_id: 'thread-abc' } });
+        .send({ arg: { source: 'clear' } });
 
       expect(response.status).toBe(201);
       expect(generationJobManager.abortJob).toHaveBeenCalledWith('resp-new', {
@@ -1005,7 +1014,7 @@ describe('Convos Routes', () => {
 
       const response = await request(app)
         .delete('/api/convos')
-        .send({ arg: { thread_id: 'thread-abc' } });
+        .send({ arg: { source: 'clear' } });
 
       expect(response.status).toBe(201);
       expect(generationJobManager.abortJob).toHaveBeenCalledWith('paused-event-child', {
@@ -1028,7 +1037,7 @@ describe('Convos Routes', () => {
 
       const response = await request(app)
         .delete('/api/convos')
-        .send({ arg: { thread_id: 'thread-abc' } });
+        .send({ arg: { source: 'clear' } });
 
       expect(response.status).toBe(500);
       expect(generationJobManager.getCleanupJob).toHaveBeenCalledTimes(3);

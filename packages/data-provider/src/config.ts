@@ -5802,6 +5802,8 @@ export enum CacheKeys {
    * Key for the bans cache.
    */
   BANS = 'BANS',
+  /** Encoded domains for Agent Actions. */
+  ENCODED_DOMAINS = 'ENCODED_DOMAINS',
   /**
    * Key for the cached audio run Ids.
    */
