@@ -2,8 +2,10 @@ const OpenAI = require('openai');
 const {
   ArchivedFileUnavailableError,
   getArchivedFileConnection,
+  getArchivedLocalImagePath,
   getProxyDispatcher,
 } = require('@librechat/api');
+const { deleteLocalFile } = require('~/server/services/Files/Local/crud');
 const { getUserKeyValues } = require('~/models');
 
 async function getClient(req, file) {
@@ -22,6 +24,10 @@ async function getClient(req, file) {
 async function deleteOpenAIFile(req, file, _client, onDelete) {
   const client = await getClient(req, file);
   onDelete?.();
+  if (getArchivedLocalImagePath(file, req.user.id)) {
+    /** Local deletion is idempotent; keep the record until both copies are gone. */
+    await deleteLocalFile(req, file);
+  }
   let result;
   try {
     result = await client.files.delete(file.file_id);

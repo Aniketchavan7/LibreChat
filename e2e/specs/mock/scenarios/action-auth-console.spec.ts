@@ -69,16 +69,16 @@ test.describe('action auth console', () => {
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toBeHidden();
 
-      const saveRequest = page.waitForRequest(
-        (request) =>
-          request.method() === 'POST' &&
-          request.url().includes(`/api/agents/actions/${encodeURIComponent(agent.id)}`),
+      const save = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname ===
+            `/api/agents/actions/${encodeURIComponent(agent.id)}`,
       );
       await action.getByRole('button', { name: 'Create', exact: true }).click();
-      expect((await saveRequest).postData() ?? '').toContain(API_KEY);
-      await expect(
-        page.getByText('Successfully created or updated Action', { exact: true }).first(),
-      ).toBeVisible();
+      const saved = await save;
+      expect(saved.ok()).toBe(true);
+      expect(saved.request().postData() ?? '').toContain(API_KEY);
 
       const logged = await Promise.all(pending);
       expect(logged.filter((line) => line.includes(API_KEY))).toEqual([]);

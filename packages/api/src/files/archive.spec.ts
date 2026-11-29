@@ -1,4 +1,4 @@
-import { FileSources } from 'librechat-data-provider';
+import { FileContext, FileSources } from 'librechat-data-provider';
 import { getArchivedFileConnection, getArchivedLocalImagePath } from './archive';
 
 const req = { user: { id: 'owner' } };
@@ -67,4 +67,29 @@ it('uses the local owner image copy without interpreting arbitrary paths as stor
   expect(
     getArchivedLocalImagePath({ ...file, filepath: '/images/owner/%2e%2e%2fsecret.png' }, 'owner'),
   ).toBeUndefined();
+});
+
+it('uses the configured resource for a historical dual-storage image, never a user URL', async () => {
+  const file = {
+    ...archived,
+    context: FileContext.assistants,
+    type: 'image/png',
+    filepath: '/images/owner/copy.png',
+  };
+  const getUserKeyValues = jest.fn().mockResolvedValue({
+    apiKey: 'archive-key',
+    baseURL: 'https://example.com/v1',
+  });
+  await expect(
+    getArchivedFileConnection(req, file, {
+      env: { ASSISTANTS_API_KEY: 'archive-key' },
+      getUserKeyValues,
+    }),
+  ).resolves.toMatchObject({ baseURL: 'https://api.openai.com/v1' });
+  await expect(
+    getArchivedFileConnection(req, file, {
+      env: { ASSISTANTS_API_KEY: 'user_provided', ASSISTANTS_BASE_URL: 'user_provided' },
+      getUserKeyValues,
+    }),
+  ).rejects.toThrow('Archived file storage is unavailable');
 });

@@ -275,17 +275,17 @@ describe('useAttachExisting', () => {
   });
 
   it('uses the resolved agent provider instead of the stale conversation endpoint', () => {
-    attach(file({ source: FileSources.openai }), {
-      endpoint: EModelEndpoint.anthropic,
-      endpointFileConfig: {
-        supportedMimeTypes: [/^application\/pdf$/],
-        fileSizeLimit: 5 * MB,
+    mockConversation = { endpoint: EModelEndpoint.agents, agent_id: 'agent_saved' };
+    mockFileConfig = {
+      endpoints: {
+        [EModelEndpoint.agents]: { disabled: true },
+        [EModelEndpoint.anthropic]: { supportedMimeTypes: ['application/pdf'] },
       },
-    });
+    };
 
-    expect(mockAddFile).toHaveBeenCalled();
-    expect(mockShowToast).not.toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'com_ui_attach_error_openai' }),
-    );
+    attach(file(), { endpoint: EModelEndpoint.anthropic });
+
+    expect(mockAddFile).toHaveBeenCalledTimes(1);
+    expect(mockShowToast).not.toHaveBeenCalled();
   });
 });
