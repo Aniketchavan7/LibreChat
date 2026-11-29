@@ -1,95 +1,257 @@
+import { Readable } from 'node:stream';
+import { getStorage } from 'firebase/storage';
+import { initializeApp, deleteApp } from 'firebase/app';
 import { FileContext, FileSources } from 'librechat-data-provider';
-import { getArchivedFileConnection, getArchivedLocalImagePath } from './archive';
+import type { AppConfig } from '@librechat/data-schemas';
+import { createArchiveFileHandlers } from './archive';
+import { parseS3Key } from '~/storage/s3/crud';
 
-const req = { user: { id: 'owner' } };
-const archived = {
+const config = {
+  paths: { publicPath: '/fixture/public', imageOutput: '/fixture/public/images' },
+} as AppConfig;
+const req = { user: { id: 'owner' }, config };
+const name = '12345678-1234-4321-8123-123456789abc__copy.webp';
+const key = `images/owner/${name}`;
+const primary = {
   user: 'owner',
   source: FileSources.openai,
   file_id: 'file-archive',
   filepath: 'https://api.openai.com/v1/files/owner/file-archive/result.txt',
 };
+const image = {
+  ...primary,
+  type: 'image/png',
+  context: FileContext.assistants,
+  filepath: `/${key}`,
+};
+const aws = { AWS_REGION: 'us-east-2', AWS_BUCKET_NAME: 'archive-bucket' };
+const s3URL = `https://archive-bucket.s3.us-east-2.amazonaws.com/${key}?X-Amz-Signature=old`;
+const cdnKey = `i/r/us-east-2/t/tenant/${key}`;
+const cdnURL = `https://cdn.example.test/origin/${cdnKey}`;
+const firebaseURL = `https://firebasestorage.googleapis.com/v0/b/archive.firebasestorage.app/o/${encodeURIComponent(key)}`;
+const blobURL = `http://127.0.0.1:10000/account/container/${key}`;
+const firebase = initializeApp({ storageBucket: 'archive.firebasestorage.app' }, 'archive-fixture');
+afterAll(() => deleteApp(firebase));
 
-it('resolves an old file against its original Files connection without requiring a model', async () => {
-  const getUserKeyValues = jest.fn();
-  await expect(
-    getArchivedFileConnection(req, archived, {
-      env: { ASSISTANTS_API_KEY: 'archive-key', OPENAI_API_KEY: 'chat-key' },
-      getUserKeyValues,
+function setup(env: NodeJS.ProcessEnv = { ASSISTANTS_API_KEY: 'archive-key', ...aws }) {
+  const stream = Readable.from(['archive']);
+  const files = {
+    content: jest.fn().mockResolvedValue({ body: stream }),
+    delete: jest.fn().mockResolvedValue({ deleted: true }),
+  };
+  const adapter = () => ({
+    getDownloadStream: jest.fn().mockResolvedValue(stream),
+    deleteFile: jest.fn().mockResolvedValue(undefined),
+  });
+  const deps = {
+    env,
+    parseS3Key,
+    getUserKeyValues: jest.fn(),
+    createClient: jest.fn().mockReturnValue({ files }),
+    getImageSource: jest.fn().mockReturnValue(FileSources.local),
+    getCloudFrontConfig: jest.fn().mockReturnValue({
+      domain: 'https://cdn.example.test/origin/',
+      storageRegion: 'us-east-2',
+      includeRegionInPath: true,
     }),
-  ).resolves.toEqual({ apiKey: 'archive-key', baseURL: 'https://api.openai.com/v1' });
-  expect(getUserKeyValues).not.toHaveBeenCalled();
+    getFirebaseStorage: jest.fn().mockReturnValue(getStorage(firebase)),
+    getAzureContainerClient: jest.fn().mockResolvedValue({
+      url: 'http://127.0.0.1:10000/account/container?sig=private',
+      containerName: 'container',
+    }),
+    adapters: {
+      [FileSources.local]: adapter(),
+      [FileSources.s3]: adapter(),
+      [FileSources.cloudfront]: adapter(),
+      [FileSources.firebase]: adapter(),
+      [FileSources.azure_blob]: adapter(),
+    },
+  };
+  return { ...createArchiveFileHandlers(deps), deps, files, stream };
+}
+
+it('uses the original Files connection rather than image storage for a provider image URL', async () => {
+  const { getOpenAIFileStream, deps, files, stream } = setup();
+  const file = { ...image, filepath: 'https://api.openai.com/v1/files/file-archive' };
+  await expect(getOpenAIFileStream(req, file)).resolves.toBe(stream);
+  expect(deps.createClient).toHaveBeenCalledWith({
+    apiKey: 'archive-key',
+    baseURL: 'https://api.openai.com/v1',
+  });
+  expect(files.content).toHaveBeenCalledWith(file.file_id);
+  expect(deps.adapters.local.getDownloadStream).not.toHaveBeenCalled();
+  expect(deps.getUserKeyValues).not.toHaveBeenCalled();
 });
 
-it('reads only the owner’s active archived credentials', async () => {
-  const getUserKeyValues = jest.fn().mockResolvedValue({ apiKey: 'user-key' });
-  await expect(
-    getArchivedFileConnection(req, archived, {
-      env: { ASSISTANTS_API_KEY: 'user_provided' },
-      getUserKeyValues,
-    }),
-  ).resolves.toMatchObject({ apiKey: 'user-key' });
-  expect(getUserKeyValues).toHaveBeenCalledWith({
+it('reads only the owner’s active archive credentials', async () => {
+  const { getOpenAIFileStream, deps } = setup({ ASSISTANTS_API_KEY: 'user_provided' });
+  deps.getUserKeyValues.mockResolvedValue({ apiKey: 'user-key' });
+  await expect(getOpenAIFileStream({ user: { id: 'viewer' } }, primary)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.getUserKeyValues).not.toHaveBeenCalled();
+  await getOpenAIFileStream(req, primary);
+  expect(deps.getUserKeyValues).toHaveBeenCalledWith({
     userId: 'owner',
     name: 'assistants',
     activeOnly: true,
   });
-  getUserKeyValues.mockClear();
-  await expect(
-    getArchivedFileConnection({ user: { id: 'viewer' } }, archived, {
-      env: { ASSISTANTS_API_KEY: 'user_provided' },
-      getUserKeyValues,
-    }),
-  ).rejects.toThrow('Archived file storage is unavailable');
-  expect(getUserKeyValues).not.toHaveBeenCalled();
+  expect(deps.createClient).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'user-key' }));
 });
 
-it('does not follow the stored URL or fall back to ordinary chat credentials', async () => {
-  const getUserKeyValues = jest.fn();
-  const differentHost = { ...archived, filepath: 'https://wrong.example/v1/files/file-archive' };
+it('does not follow a mismatched Files URL or fall back to ordinary chat credentials', async () => {
   await expect(
-    getArchivedFileConnection(req, differentHost, {
-      env: { ASSISTANTS_API_KEY: 'archive-key' },
-      getUserKeyValues,
+    setup().getOpenAIFileStream(req, {
+      ...primary,
+      filepath: 'https://wrong.example/v1/files/file-archive',
     }),
   ).rejects.toThrow('Archived file storage is unavailable');
   await expect(
-    getArchivedFileConnection(req, archived, {
-      env: { OPENAI_API_KEY: 'chat-key' },
-      getUserKeyValues,
-    }),
+    setup({ OPENAI_API_KEY: 'chat-key' }).getOpenAIFileStream(req, primary),
   ).rejects.toThrow('Archived file storage is unavailable');
 });
 
-it('uses the local owner image copy without interpreting arbitrary paths as storage', () => {
-  const file = { ...archived, type: 'image/png', filepath: '/images/owner/copy.png' };
-  expect(getArchivedLocalImagePath(file, 'owner')).toBe(file.filepath);
-  expect(getArchivedLocalImagePath(file, 'viewer')).toBeUndefined();
-  expect(
-    getArchivedLocalImagePath({ ...file, filepath: '/images/owner/%2e%2e%2fsecret.png' }, 'owner'),
-  ).toBeUndefined();
-});
+it.each([
+  [FileSources.local, image.filepath, image.filepath],
+  [FileSources.s3, s3URL, key],
+  [FileSources.cloudfront, cdnURL, cdnKey],
+  [
+    FileSources.firebase,
+    `${firebaseURL}?alt=media&token=fixture&ignored=value`,
+    `${firebaseURL}?alt=media&token=fixture`,
+  ],
+  [FileSources.azure_blob, `${blobURL}?sig=old`, blobURL],
+] as const)(
+  'reads and deletes a normalized %s copy before deleting the provider file',
+  async (source, filepath, target) => {
+    const { deleteOpenAIFile, getOpenAIFileStream, deps, files, stream } = setup();
+    deps.getImageSource.mockReturnValue(source);
+    const tenant = source === FileSources.cloudfront ? 'tenant' : undefined;
+    const request = { ...req, user: { ...req.user, tenantId: tenant } };
+    const file = {
+      ...image,
+      filepath,
+      tenantId: tenant,
+      ...(tenant ? { storageKey: cdnKey, storageRegion: 'us-east-2' } : {}),
+    };
+    const adapter = deps.adapters[source];
+    await expect(getOpenAIFileStream(request, file)).resolves.toBe(stream);
+    expect(adapter.getDownloadStream).toHaveBeenCalledWith(request, target);
+    expect(deps.createClient).not.toHaveBeenCalled();
 
-it('uses the configured resource for a historical dual-storage image, never a user URL', async () => {
-  const file = {
-    ...archived,
-    context: FileContext.assistants,
-    type: 'image/png',
-    filepath: '/images/owner/copy.png',
-  };
-  const getUserKeyValues = jest.fn().mockResolvedValue({
-    apiKey: 'archive-key',
-    baseURL: 'https://example.com/v1',
+    await deleteOpenAIFile(request, file);
+    expect(adapter.deleteFile).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({
+        source,
+        ...(source === FileSources.s3 || source === FileSources.cloudfront
+          ? { storageKey: target }
+          : { filepath: target }),
+      }),
+    );
+    expect(files.delete).toHaveBeenCalledWith(file.file_id);
+    expect(adapter.deleteFile.mock.invocationCallOrder[0]).toBeLessThan(
+      files.delete.mock.invocationCallOrder[0],
+    );
+  },
+);
+
+it('accepts the configured path-style S3 endpoint for Azure Assistants uploads', async () => {
+  const { getOpenAIFileStream, deleteOpenAIFile, deps } = setup({
+    ...aws,
+    AWS_ENDPOINT_URL: 'http://s3.example.test:9000/minio/',
+    AWS_FORCE_PATH_STYLE: 'true',
+    AZURE_ASSISTANTS_API_KEY: 'archive-key',
+    AZURE_ASSISTANTS_BASE_URL: 'https://openai.example.test/openai',
   });
-  await expect(
-    getArchivedFileConnection(req, file, {
-      env: { ASSISTANTS_API_KEY: 'archive-key' },
-      getUserKeyValues,
-    }),
-  ).resolves.toMatchObject({ baseURL: 'https://api.openai.com/v1' });
-  await expect(
-    getArchivedFileConnection(req, file, {
-      env: { ASSISTANTS_API_KEY: 'user_provided', ASSISTANTS_BASE_URL: 'user_provided' },
-      getUserKeyValues,
-    }),
-  ).rejects.toThrow('Archived file storage is unavailable');
+  deps.getImageSource.mockReturnValue(FileSources.s3);
+  const file = {
+    ...image,
+    source: FileSources.azure,
+    storageKey: key,
+    filepath: `http://s3.example.test:9000/minio/archive-bucket/${key}`,
+  };
+  await getOpenAIFileStream(req, file);
+  expect(deps.adapters.s3.getDownloadStream).toHaveBeenCalledWith(req, key);
+  await deleteOpenAIFile(req, file);
+  expect(deps.createClient).toHaveBeenCalledWith({
+    apiKey: 'archive-key',
+    baseURL: 'https://openai.example.test/openai',
+  });
+});
+
+it.each([
+  [FileSources.local, { filepath: '/images/owner/%2e%2e%2fsecret.png' }],
+  [FileSources.local, { filepath: `/${key.replace('owner', '%6fwner')}` }],
+  [FileSources.local, { context: FileContext.message_attachment }],
+  [FileSources.s3, { filepath: s3URL.replace('archive-bucket', 'other-bucket'), storageKey: key }],
+  [FileSources.s3, { filepath: s3URL.replace('owner', 'someone'), storageKey: key }],
+  [FileSources.s3, { filepath: s3URL, storageKey: `${key}.other` }],
+  [FileSources.s3, { filepath: s3URL, tenantId: 'other' }],
+  [FileSources.cloudfront, { filepath: cdnURL.replace('us-east-2', 'us-west-2') }],
+  [FileSources.cloudfront, { filepath: cdnURL.replace('r/us-east-2/', '') }],
+  [FileSources.cloudfront, { filepath: cdnURL, storageKey: cdnKey, storageRegion: 'us-west-2' }],
+  [FileSources.cloudfront, { filepath: cdnURL.replace('/origin/', '/another-origin/') }],
+  [
+    FileSources.firebase,
+    { filepath: firebaseURL.replace('archive.firebasestorage.app', 'other-bucket') },
+  ],
+  [
+    FileSources.firebase,
+    { filepath: firebaseURL.replace('firebasestorage.googleapis.com', 'untrusted.example.test') },
+  ],
+  [FileSources.azure_blob, { filepath: blobURL.replace('/container/', '/other-container/') }],
+  [FileSources.azure_blob, { filepath: blobURL.replace('/account/', '/other-account/') }],
+  [
+    FileSources.azure_blob,
+    { filepath: blobURL.replace('127.0.0.1:10000', 'untrusted.example.test') },
+  ],
+] as const)('rejects a mismatched %s archive record before dispatch', async (source, override) => {
+  const { getOpenAIFileStream, deleteOpenAIFile, deps } = setup();
+  deps.getImageSource.mockReturnValue(source);
+  const request = { ...req, user: { ...req.user, tenantId: 'tenant' } };
+  const file = {
+    ...image,
+    ...(source === FileSources.cloudfront ? { tenantId: 'tenant' } : {}),
+    ...override,
+  };
+  await expect(getOpenAIFileStream(request, file)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  await expect(deleteOpenAIFile(request, file)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.createClient).not.toHaveBeenCalled();
+  expect(deps.adapters[source].getDownloadStream).not.toHaveBeenCalled();
+  expect(deps.adapters[source].deleteFile).not.toHaveBeenCalled();
+});
+
+it('permits a copy-only download but never deletes the copy without trusted Files credentials', async () => {
+  const { getOpenAIFileStream, deleteOpenAIFile, deps, stream } = setup({
+    ASSISTANTS_API_KEY: 'user_provided',
+    ASSISTANTS_BASE_URL: 'user_provided',
+  });
+  deps.getUserKeyValues.mockResolvedValue({
+    apiKey: 'user-key',
+    baseURL: 'https://example.test/v1',
+  });
+  await expect(getOpenAIFileStream(req, image)).resolves.toBe(stream);
+  expect(deps.getUserKeyValues).not.toHaveBeenCalled();
+  await expect(deleteOpenAIFile(req, image)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.adapters.local.deleteFile).not.toHaveBeenCalled();
+  expect(deps.createClient).not.toHaveBeenCalled();
+});
+
+it('does not report the whole file missing when an unconfirmed copy delete fails', async () => {
+  const { deleteOpenAIFile, deps, files } = setup();
+  deps.getImageSource.mockReturnValue(FileSources.s3);
+  const error = Object.assign(new Error('Bucket not found'), { status: 404 });
+  deps.adapters.s3.deleteFile.mockRejectedValue(error);
+  await expect(deleteOpenAIFile(req, { ...image, filepath: s3URL })).rejects.toMatchObject({
+    message: 'Archived image deletion failed',
+    cause: error,
+  });
+  expect(files.delete).not.toHaveBeenCalled();
 });

@@ -1,8 +1,16 @@
-import { FileContext, FileSources, mapModelToAzureConfig } from 'librechat-data-provider';
+import path from 'node:path';
+import { ref } from 'firebase/storage';
+import { Readable } from 'node:stream';
+import { FileContext, FileSources, isUUID, mapModelToAzureConfig } from 'librechat-data-provider';
 import type { AppConfig, IUser } from '@librechat/data-schemas';
+import type { ContainerClient } from '@azure/storage-blob';
+import type { FirebaseStorage } from 'firebase/storage';
+import type { FileStorageDeletionObserver } from './dispatch';
+import { extractAzureBlobPath } from '~/storage/ownedBlobDelete';
+import { isEnabled, isUserProvided } from '~/utils/common';
+import { assertPathSegment } from '~/storage/validation';
 import { validateEndpointURL } from '~/auth/domain';
 import { constructAzureURL } from '~/utils/azure';
-import { isUserProvided } from '~/utils/common';
 import { resolveHeaders } from '~/utils/env';
 
 export class ArchivedFileUnavailableError extends Error {
@@ -17,6 +25,9 @@ type ArchivedFile = {
   source?: string;
   file_id: string;
   filepath?: string;
+  storageKey?: string | null;
+  storageRegion?: string | null;
+  tenantId?: string | null;
   model?: string | null;
   type?: string;
   context?: string | null;
@@ -39,40 +50,197 @@ type Dependencies = {
   }) => Promise<{ apiKey?: string; baseURL?: string }>;
 };
 
-/** Older image uploads stored a local copy in place of the original provider URL. */
-export function getArchivedLocalImagePath(file: ArchivedFile, userId: string): string | undefined {
+type Request = { user: Partial<IUser> & { id: string }; config?: AppConfig };
+type CopySource =
+  | FileSources.local
+  | FileSources.s3
+  | FileSources.cloudfront
+  | FileSources.firebase
+  | FileSources.azure_blob;
+
+type ImageStorage = {
+  parseS3Key: (key: string) => {
+    basePath: string;
+    userId: string;
+    fileName: string;
+    tenantId?: string;
+    storageRegion?: string;
+    useInlinePath?: boolean;
+  } | null;
+  getImageSource: (config: AppConfig) => string;
+  getCloudFrontConfig: () => {
+    domain: string;
+    storageRegion?: string;
+    includeRegionInPath?: boolean;
+  } | null;
+  getFirebaseStorage: () => FirebaseStorage | null;
+  getAzureContainerClient: () => Promise<Pick<ContainerClient, 'url' | 'containerName'> | null>;
+};
+
+type ImageCopy = {
+  source: CopySource;
+  filepath: string;
+  storageKey?: string;
+};
+
+function assertOwner(req: Request, file: ArchivedFile): void {
   if (
-    file.user?.toString() !== userId ||
-    (file.source !== FileSources.openai && file.source !== FileSources.azure) ||
-    !file.type?.startsWith('image/')
+    !req.user.id ||
+    file.user?.toString() !== req.user.id ||
+    (file.tenantId != null && file.tenantId.toString() !== req.user.tenantId?.toString()) ||
+    !/^[A-Za-z0-9_-]{1,512}$/.test(file.file_id) ||
+    (file.source !== FileSources.openai && file.source !== FileSources.azure)
   ) {
-    return;
-  }
-  const prefix = `/images/${encodeURIComponent(userId)}/`;
-  if (!file.filepath?.startsWith(prefix)) return;
-  try {
-    const filename = decodeURIComponent(file.filepath.slice(prefix.length));
-    if (
-      filename &&
-      filename !== '.' &&
-      filename !== '..' &&
-      !filename.includes('/') &&
-      !filename.includes('\\') &&
-      !filename.includes('\0')
-    ) {
-      return file.filepath;
-    }
-  } catch {
-    // Invalid path encoding is not a local copy.
+    throw new ArchivedFileUnavailableError();
   }
 }
 
-/** The stored path verifies the configured resource; it is never a transport URL. */
+function httpURL(value: string): URL | undefined {
+  const url = new URL(value);
+  if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url;
+}
+
+function pathBelow(url: URL, base: URL, suffix = ''): string | undefined {
+  const prefix = `${base.pathname.replace(/\/+$/, '')}/${suffix}`;
+  if (url.origin === base.origin && url.pathname.startsWith(prefix)) {
+    return decodeURIComponent(url.pathname.slice(prefix.length));
+  }
+}
+
+/** The converted upload used a fresh UUID, not the provider's file ID. */
+function isImageName(name: string): boolean {
+  assertPathSegment('image name', name);
+  return (
+    name.slice(36, 38) === '__' && name.length > 38 && isUUID.safeParse(name.slice(0, 36)).success
+  );
+}
+
+function isImageKey(key: string, owner: string): boolean {
+  const [base, user, name, extra] = key.split('/');
+  return base === 'images' && user === owner && extra === undefined && !!name && isImageName(name);
+}
+
+/** Bind old signed and unsigned URLs to the current bucket without re-signing them. */
+function getS3ImageKey(url: URL, env: NodeJS.ProcessEnv): string | undefined {
+  const { AWS_BUCKET_NAME: bucket, AWS_REGION: region, AWS_ENDPOINT_URL: endpoint } = env;
+  if (!bucket || !region) return;
+  if (endpoint) {
+    const base = httpURL(endpoint);
+    if (!base) return;
+    const key = pathBelow(url, base, `${encodeURIComponent(bucket)}/`);
+    if (key !== undefined || isEnabled(env.AWS_FORCE_PATH_STYLE)) return key;
+    base.hostname = `${bucket}.${base.hostname}`;
+    return pathBelow(url, base);
+  }
+  const domain = region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+  const hosts = [`s3.${region}.${domain}`, `s3-${region}.${domain}`];
+  if (region === 'us-east-1') hosts.push('s3.amazonaws.com');
+  for (const host of hosts) {
+    const key =
+      pathBelow(url, new URL(`https://${bucket}.${host}`)) ??
+      pathBelow(url, new URL(`https://${host}`), `${encodeURIComponent(bucket)}/`);
+    if (key !== undefined) return key;
+  }
+}
+
+/** A converted upload replaced the Files URL. Rebuild the target from configured storage. */
+async function getImageCopy(
+  req: Request,
+  file: ArchivedFile,
+  deps: Dependencies & ImageStorage,
+): Promise<ImageCopy | undefined> {
+  const {
+    config,
+    user: { id: owner },
+  } = req;
+  const { filepath, storageKey, storageRegion, context, type } = file;
+  if (context !== FileContext.assistants || !type?.startsWith('image/') || !filepath) return;
+  const hasKey = storageKey != null || storageRegion != null;
+  try {
+    assertPathSegment('file owner', owner);
+    if (filepath.startsWith('/images/')) {
+      const prefix = `/images/${owner}/`;
+      if (
+        hasKey ||
+        /[?#]/.test(filepath) ||
+        !filepath.startsWith(prefix) ||
+        !isImageName(decodeURIComponent(filepath.slice(prefix.length)))
+      )
+        return;
+      const paths = config?.paths;
+      // The local reader and deleter root the same URL under imageOutput and publicPath respectively.
+      if (
+        paths?.publicPath &&
+        paths.imageOutput &&
+        path.resolve(paths.publicPath, 'images') === path.resolve(paths.imageOutput)
+      ) {
+        return { source: FileSources.local, filepath };
+      }
+      return;
+    }
+    const url = httpURL(filepath);
+    if (!url || url.hash || !config) return;
+    const source = deps.getImageSource(config);
+    if (source === FileSources.s3 || source === FileSources.cloudfront) {
+      const { env } = deps;
+      if (!env.AWS_BUCKET_NAME || !env.AWS_REGION) return;
+      const cdn = source === FileSources.cloudfront ? deps.getCloudFrontConfig() : null;
+      const base = cdn?.domain ? httpURL(cdn.domain) : undefined;
+      const key =
+        source === FileSources.s3 ? getS3ImageKey(url, env) : base && pathBelow(url, base);
+      const parsed = key && !key.startsWith('/') && deps.parseS3Key(key);
+      // The CloudFront delete adapter only removes objects in the configured S3 origin.
+      const region = cdn?.storageRegion ?? env.AWS_REGION;
+      if (
+        key &&
+        parsed &&
+        parsed.basePath === 'images' &&
+        parsed.userId === owner &&
+        (parsed.tenantId ?? null) === (file.tenantId?.toString() ?? null) &&
+        (source === FileSources.cloudfront || (!parsed.useInlinePath && !parsed.storageRegion)) &&
+        (parsed.storageRegion ? parsed.storageRegion === region : !cdn?.includeRegionInPath) &&
+        (storageRegion == null || storageRegion === parsed.storageRegion) &&
+        (storageKey == null || storageKey === key) &&
+        isImageName(parsed.fileName)
+      ) {
+        return { source, filepath: key, storageKey: key };
+      }
+    } else if (!hasKey && source === FileSources.firebase) {
+      const storage = deps.getFirebaseStorage();
+      if (!storage) return;
+      const bucket = ref(storage).bucket;
+      const base = new URL(
+        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o/`,
+      );
+      const key = pathBelow(url, base);
+      if (!key || !isImageKey(key, owner)) return;
+      const target = new URL(encodeURIComponent(key), base);
+      target.searchParams.set('alt', 'media');
+      const token = url.searchParams.get('token');
+      if (token) target.searchParams.set('token', token);
+      return { source, filepath: target.href };
+    } else if (!hasKey && source === FileSources.azure_blob) {
+      const container = await deps.getAzureContainerClient();
+      const base = container && httpURL(container.url);
+      if (!container || !base) return;
+      const key = pathBelow(url, base);
+      if (!key || !isImageKey(key, owner)) return;
+      const target = `${base.origin}${base.pathname.replace(/\/+$/, '')}/${key.split('/').map(encodeURIComponent).join('/')}`;
+      if (extractAzureBlobPath(target, container.containerName) === key) {
+        return { source, filepath: target };
+      }
+    }
+  } catch {
+    // Invalid recorded paths or unusable storage configuration cannot authorize a copy.
+  }
+}
+
+/** The stored Files path verifies the configured resource; it is never a transport URL. */
 function matchesStoredFile(
   baseURL: string,
   file: ArchivedFile,
   userId: string,
-  allowLocalCopy = false,
+  hasCopy: boolean,
 ): boolean {
   try {
     const base = new URL(baseURL);
@@ -85,19 +253,11 @@ function matchesStoredFile(
     ) {
       return false;
     }
-    // The upload record lost its remote path when the local copy was written. Only an
-    // operator-configured provider origin can be used in its place, never a user's URL.
-    if (
-      allowLocalCopy &&
-      file.context === FileContext.assistants &&
-      getArchivedLocalImagePath(file, userId)
-    ) {
-      return true;
-    }
-    const stored = new URL(file.filepath ?? '');
-    if (base.origin !== stored.origin) {
-      return false;
-    }
+    if (hasCopy) return true;
+    // A provider URL never carried metadata for a second object.
+    if (file.storageKey != null || file.storageRegion != null) return false;
+    const stored = httpURL(file.filepath ?? '');
+    if (base.origin !== stored?.origin) return false;
     const filesPath = `${base.pathname.replace(/\/+$/, '')}/files/`;
     const outputPath = `${filesPath}${userId}/${file.file_id}`;
     return (
@@ -111,19 +271,12 @@ function matchesStoredFile(
 }
 
 async function resolveArchivedFileConnection(
-  req: { user: Partial<IUser> & { id: string }; config?: AppConfig },
+  req: Request,
   file: ArchivedFile,
   deps: Dependencies,
+  hasCopy: boolean,
 ): Promise<Connection> {
   const userId = req.user.id;
-  if (
-    file.user?.toString() !== userId ||
-    !/^[A-Za-z0-9_-]{1,512}$/.test(file.file_id) ||
-    (file.source !== FileSources.openai && file.source !== FileSources.azure)
-  ) {
-    throw new ArchivedFileUnavailableError();
-  }
-
   const azure = file.source === FileSources.azure;
   const config = req.config?.endpoints?.azureOpenAI;
   if (azure && file.model && config?.modelGroupMap?.[file.model] && config.groupMap) {
@@ -145,7 +298,7 @@ async function resolveArchivedFileConnection(
       apiKey &&
       !isUserProvided(apiKey) &&
       version &&
-      matchesStoredFile(baseURL, file, userId, true)
+      matchesStoredFile(baseURL, file, userId, hasCopy)
     ) {
       return {
         apiKey,
@@ -179,26 +332,114 @@ async function resolveArchivedFileConnection(
     !apiKey ||
     isUserProvided(apiKey) ||
     !baseURL ||
-    !matchesStoredFile(baseURL, file, userId, !userProvidesURL)
+    !matchesStoredFile(baseURL, file, userId, hasCopy && !userProvidesURL)
   ) {
     throw new ArchivedFileUnavailableError();
   }
   if (userProvidesURL) {
-    await validateEndpointURL(baseURL, file.source, req.config?.endpoints?.allowedAddresses);
+    await validateEndpointURL(
+      baseURL,
+      azure ? FileSources.azure : FileSources.openai,
+      req.config?.endpoints?.allowedAddresses,
+    );
   }
   return { apiKey, baseURL };
 }
 
 /** For authorized, persisted provider files only. No provider thread or assistant is needed. */
-export async function getArchivedFileConnection(
-  req: Parameters<typeof resolveArchivedFileConnection>[0],
+async function getConnection(
+  req: Request,
   file: ArchivedFile,
   deps: Dependencies,
+  hasCopy: boolean,
 ): Promise<Connection> {
   try {
-    return await resolveArchivedFileConnection(req, file, deps);
+    return await resolveArchivedFileConnection(req, file, deps, hasCopy);
   } catch (error) {
     if (error instanceof ArchivedFileUnavailableError) throw error;
     throw new ArchivedFileUnavailableError();
   }
+}
+
+type ArchiveClient = {
+  files: {
+    delete: (id: string) => Promise<{ deleted: boolean }>;
+    content: (
+      id: string,
+    ) => Promise<{ body: Parameters<typeof Readable.fromWeb>[0] | Readable | null }>;
+  };
+};
+
+type Adapters = Record<
+  CopySource,
+  {
+    deleteFile: (req: Request, file: ArchivedFile & ImageCopy) => Promise<void>;
+    getDownloadStream: (req: Request, path: string) => Promise<Readable>;
+  }
+>;
+
+/** Only authorized, persisted archive records may be passed to these handlers. */
+export function createArchiveFileHandlers(
+  deps: Dependencies &
+    ImageStorage & {
+      createClient: (connection: Connection) => ArchiveClient;
+      adapters: Adapters;
+    },
+): {
+  deleteOpenAIFile: (
+    req: Request,
+    file: ArchivedFile,
+    client?: unknown,
+    onDelete?: FileStorageDeletionObserver,
+  ) => Promise<void>;
+  getOpenAIFileStream: (req: Request, file: ArchivedFile) => Promise<Readable | null>;
+} {
+  return {
+    async deleteOpenAIFile(req, file, _client, onDelete) {
+      assertOwner(req, file);
+      const copy = await getImageCopy(req, file, deps);
+      const client = deps.createClient(await getConnection(req, file, deps, !!copy));
+      onDelete?.();
+      if (copy) {
+        try {
+          await deps.adapters[copy.source].deleteFile(req, {
+            ...file,
+            ...copy,
+            storageKey: copy.storageKey,
+          });
+        } catch (error) {
+          // The outer coordinator treats missing errors as success for the whole file.
+          throw new Error('Archived image deletion failed', { cause: error });
+        }
+        // Preserve the deletion claim if the remaining provider delete is rejected.
+        onDelete?.('confirmed');
+      }
+      let result: { deleted: boolean };
+      try {
+        result = await client.files.delete(file.file_id);
+      } catch (error) {
+        // A 404 can mean that the configured key now selects a different project.
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'status' in error &&
+          error.status === 404
+        ) {
+          throw new ArchivedFileUnavailableError();
+        }
+        throw new Error('Archived provider deletion failed', { cause: error });
+      }
+      if (!result.deleted) throw new Error('Provider did not confirm file deletion');
+    },
+    async getOpenAIFileStream(req, file) {
+      assertOwner(req, file);
+      const copy = await getImageCopy(req, file, deps);
+      if (copy) {
+        return deps.adapters[copy.source].getDownloadStream(req, copy.storageKey ?? copy.filepath);
+      }
+      const client = deps.createClient(await getConnection(req, file, deps, false));
+      const { body } = await client.files.content(file.file_id);
+      return !body || body instanceof Readable ? body : Readable.fromWeb(body);
+    },
+  };
 }

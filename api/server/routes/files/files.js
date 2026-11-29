@@ -5,7 +5,6 @@ const {
   logAxiosError,
   getSafeErrorMetadata,
   ArchivedFileUnavailableError,
-  getArchivedLocalImagePath,
   getApprovalTtlMs,
   createTrashHandlers,
   getDeletionCandidates,
@@ -60,7 +59,6 @@ const { hasCapability } = require('~/server/middleware/roles/capabilities');
 const { getRoleByName } = require('~/models');
 const { checkPermission } = require('~/server/services/PermissionService');
 const { cleanFileName, getContentDisposition } = require('~/server/utils/files');
-const { Readable } = require('stream');
 const { getLogStores } = require('~/cache');
 const db = require('~/models');
 
@@ -655,10 +653,7 @@ router.get('/download/:userId/:file_id', fileAccess, async (req, res) => {
     }
 
     const archive = checkOpenAIStorage(file.source);
-    const localCopy = archive && getArchivedLocalImagePath(file, req.user.id);
-    const { getDownloadStream, getDownloadURL } = getStrategyFunctions(
-      localCopy ? FileSources.local : file.source,
-    );
+    const { getDownloadStream, getDownloadURL } = archive ? {} : getStrategyFunctions(file.source);
     if (!archive && !getDownloadStream && !getDownloadURL) {
       logger.warn(
         `File download requested by user ${userId} has no download method implemented: ${file.source}`,
@@ -675,16 +670,12 @@ router.get('/download/:userId/:file_id', fileAccess, async (req, res) => {
       );
     };
 
-    if (archive && !localCopy) {
-      const content = await getOpenAIFileStream(req, file);
-      if (!content.body) return res.status(502).send('File storage returned no content');
-      const stream =
-        typeof content.body.getReader === 'function'
-          ? Readable.fromWeb(content.body)
-          : content.body;
+    if (archive) {
+      const stream = await getOpenAIFileStream(req, file);
+      if (!stream) return res.status(502).send('File storage returned no content');
       setHeaders();
       pipeToResponse(stream, res, (error) =>
-        logger.error('[DOWNLOAD ROUTE] Provider stream failed:', getSafeErrorMetadata(error)),
+        logger.error('[DOWNLOAD ROUTE] Archive stream failed:', getSafeErrorMetadata(error)),
       );
     } else {
       if (getDownloadURL && req.query.direct === 'true') {
@@ -709,7 +700,7 @@ router.get('/download/:userId/:file_id', fileAccess, async (req, res) => {
         return res.status(501).send('Not Implemented');
       }
 
-      const fileStream = await getDownloadStream(req, localCopy || resolveDownloadPath(file));
+      const fileStream = await getDownloadStream(req, resolveDownloadPath(file));
 
       fileStream.on('error', (streamError) => {
         logger.error('[DOWNLOAD ROUTE] Stream error:', streamError);

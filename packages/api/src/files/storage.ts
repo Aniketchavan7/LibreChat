@@ -111,7 +111,9 @@ export function createDeleteFileWithSecondaryStorage<
     const deleteStorage = async (
       primaryDeleted: (confirmed?: boolean) => void,
       onOutcomeUnknown: () => void,
+      complete?: true,
     ): Promise<void> => {
+      if (complete) return;
       const secondaries: Array<DeleteStorageFile<TRequest, TFile>> = [];
       let vectorIndex = -1;
       if (file.embedded === true && source !== FileSources.vectordb) {
@@ -261,6 +263,7 @@ export function createDeleteFileWithSecondaryStorage<
       file: { ...file, file_id: file.file_id },
       userId: req.user.id,
       storage: fileStorage,
+      rememberCompletion: source === FileSources.openai || source === FileSources.azure,
       operation: deleteStorage,
     });
   };

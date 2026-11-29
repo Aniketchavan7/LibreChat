@@ -6,14 +6,17 @@ jest.mock('~/models', () => ({ getUserKeyValues: jest.fn() }));
 jest.mock('~/server/services/Files/Local/crud', () => ({ deleteLocalFile: mockLocalDelete }));
 const { deleteOpenAIFile } = require('./crud');
 
-const req = { user: { id: 'owner' } };
+const req = {
+  user: { id: 'owner' },
+  config: { paths: { publicPath: '/fixture/public', imageOutput: '/fixture/public/images' } },
+};
 const file = {
   user: 'owner',
   source: FileSources.openai,
   context: FileContext.assistants,
   file_id: 'file-archive',
   type: 'image/png',
-  filepath: '/images/owner/copy.png',
+  filepath: '/images/owner/12345678-1234-4321-8123-123456789abc__copy.png',
 };
 
 beforeEach(() => {
@@ -31,7 +34,7 @@ afterEach(() => jest.restoreAllMocks());
 it('deletes both copies through the public archive helpers before reporting success', async () => {
   const onDelete = jest.fn();
   await deleteOpenAIFile(req, file, undefined, onDelete);
-  expect(mockLocalDelete).toHaveBeenCalledWith(req, file);
+  expect(mockLocalDelete).toHaveBeenCalledWith(req, { ...file, source: FileSources.local });
   expect(mockRemoteDelete).toHaveBeenCalledWith(file.file_id);
   expect(onDelete.mock.invocationCallOrder[0]).toBeLessThan(
     mockLocalDelete.mock.invocationCallOrder[0],
