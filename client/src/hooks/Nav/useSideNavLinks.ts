@@ -1,5 +1,12 @@
 import { useMemo } from 'react';
-import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
+import { MCPIcon } from '@librechat/client';
+import {
+  Permissions,
+  EModelEndpoint,
+  PermissionTypes,
+  isParamEndpoint,
+  isAgentsEndpoint,
+} from 'librechat-data-provider';
 import {
   Bot,
   Brain,
@@ -10,14 +17,6 @@ import {
   ArrowRightToLine,
   SlidersHorizontal,
 } from 'lucide-react';
-import {
-  Permissions,
-  EModelEndpoint,
-  PermissionTypes,
-  isParamEndpoint,
-  isAgentsEndpoint,
-  isAssistantsEndpoint,
-} from 'librechat-data-provider';
 import type { TInterfaceConfig, TEndpointsConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
 import {
@@ -40,7 +39,6 @@ const AgentPanelSwitch = lazyWithRecovery(
 const BookmarkPanel = lazyWithRecovery(
   () => import('~/components/SidePanel/Bookmarks/BookmarkPanel'),
 );
-const PanelSwitch = lazyWithRecovery(() => import('~/components/SidePanel/Builder/PanelSwitch'));
 const SchedulePanel = lazyWithRecovery(
   () => import('~/components/SidePanel/Schedules/SchedulePanel'),
 );
@@ -124,25 +122,6 @@ export default function useSideNavLinks({
         icon: Bot,
         id: EModelEndpoint.agents,
         Component: AgentPanelSwitch,
-      });
-    }
-
-    if (
-      isAssistantsEndpoint(endpoint) &&
-      ((endpoint === EModelEndpoint.assistants &&
-        endpointsConfig?.[EModelEndpoint.assistants] &&
-        endpointsConfig[EModelEndpoint.assistants].disableBuilder !== true) ||
-        (endpoint === EModelEndpoint.azureAssistants &&
-          endpointsConfig?.[EModelEndpoint.azureAssistants] &&
-          endpointsConfig[EModelEndpoint.azureAssistants].disableBuilder !== true)) &&
-      keyProvided
-    ) {
-      links.push({
-        title: 'com_sidepanel_assistant_builder',
-        label: '',
-        icon: OpenAIMinimalIcon,
-        id: EModelEndpoint.assistants,
-        Component: PanelSwitch,
       });
     }
 

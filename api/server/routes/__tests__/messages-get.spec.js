@@ -135,6 +135,7 @@ jest.mock('@librechat/api', () => {
     traceIdForMessage: jest.fn((messageId) => `trace-${messageId}`),
     CHILD_THREAD_READ_ONLY_ERROR: 'Child thread is view-only.',
     isSubagentThreadWriteBlocked: jest.fn().mockResolvedValue(false),
+    getRetiredConversationRefusal: jest.fn().mockReturnValue(null),
     requireFeedbackEnabled: (req, res, next) => next(),
   };
 });

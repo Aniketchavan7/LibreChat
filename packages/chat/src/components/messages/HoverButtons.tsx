@@ -241,7 +241,7 @@ const Toolbar: NamedExoticComponent<ToolbarProps> = memo(function Toolbar({
   }
 
   const { isCreatedByUser, error } = message;
-  const isSubagentThreadReadOnly = conversation.subagentThread != null;
+  const threadReadOnly = conversation.subagentThread != null || readOnly;
   const icons = getToolbarIcons();
   const speechText = getSpeechText(message);
 
@@ -283,7 +283,7 @@ const Toolbar: NamedExoticComponent<ToolbarProps> = memo(function Toolbar({
       )}
 
       {/* Edit Button */}
-      {!isSubagentThreadReadOnly && isEditableEndpoint && !hideEditButton && (
+      {!threadReadOnly && isEditableEndpoint && !hideEditButton && (
         <HoverButton
           id={`edit-${message.messageId}`}
           onClick={onEdit}
@@ -316,7 +316,7 @@ const Toolbar: NamedExoticComponent<ToolbarProps> = memo(function Toolbar({
           starts and ends; unmounting and remounting a button on each of them is a layout of the
           whole thread at exactly the two moments the reader is waiting on. The reply being
           written is the one row that offers nothing at all, so it mounts none. */}
-      {!isSubagentThreadReadOnly && regenerateOffered && !isActiveStreamingMessage && (
+      {!threadReadOnly && regenerateOffered && !isActiveStreamingMessage && (
         <HoverButton
           onClick={regenerate}
           title={localize('com_ui_regenerate')}
@@ -328,7 +328,7 @@ const Toolbar: NamedExoticComponent<ToolbarProps> = memo(function Toolbar({
       )}
 
       {/* Continue Button */}
-      {!isSubagentThreadReadOnly && continueSupported && (
+      {!threadReadOnly && continueSupported && (
         <HoverButton
           onClick={onContinue}
           title={localize('com_ui_continue')}

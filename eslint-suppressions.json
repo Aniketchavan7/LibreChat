@@ -252,11 +252,6 @@
       "count": 1
     }
   },
-  "client/src/components/Endpoints/Settings/Assistants.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
   "client/src/components/Endpoints/Settings/Examples.tsx": {
     "shadcn/no-restyle": {
       "count": 20
@@ -595,6 +590,16 @@
       "count": 1
     }
   },
+  "client/src/components/SidePanel/Agents/ActionCallback.tsx": {
+    "shadcn/no-restyle": {
+      "count": 2
+    }
+  },
+  "client/src/components/SidePanel/Agents/ActionsAuth.tsx": {
+    "shadcn/no-restyle": {
+      "count": 1
+    }
+  },
   "client/src/components/SidePanel/Agents/ActionsInput.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
@@ -737,36 +742,6 @@
       "count": 1
     }
   },
-  "client/src/components/SidePanel/Builder/ActionCallback.tsx": {
-    "shadcn/no-restyle": {
-      "count": 2
-    }
-  },
-  "client/src/components/SidePanel/Builder/ActionsAuth.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
-  "client/src/components/SidePanel/Builder/ActionsInput.tsx": {
-    "design/disabled-recipe": {
-      "count": 1
-    }
-  },
-  "client/src/components/SidePanel/Builder/ActionsPanel.tsx": {
-    "design/disabled-recipe": {
-      "count": 1
-    }
-  },
-  "client/src/components/SidePanel/Builder/AssistantConversationStarters.tsx": {
-    "shadcn/no-restyle": {
-      "count": 8
-    }
-  },
-  "client/src/components/SidePanel/Builder/Retrieval.tsx": {
-    "design/disabled-recipe": {
-      "count": 1
-    }
-  },
   "client/src/components/SidePanel/MCPBuilder/MCPServerCard.tsx": {
     "shadcn/no-restyle": {
       "count": 1
@@ -904,11 +879,6 @@
     },
     "shadcn/no-restyle": {
       "count": 2
-    }
-  },
-  "client/src/components/Tools/AssistantToolsDialog.tsx": {
-    "shadcn/no-restyle": {
-      "count": 3
     }
   },
   "client/src/components/Tools/ToolItem.tsx": {

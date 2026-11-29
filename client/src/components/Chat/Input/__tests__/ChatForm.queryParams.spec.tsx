@@ -183,14 +183,9 @@ function mountComposer(
   queryClient.setQueryData([QueryKeys.customConfigSpeech], {});
   queryClient.setQueryData([QueryKeys.name, EModelEndpoint.openAI], { expiresAt: '' });
   queryClient.setQueryData([QueryKeys.name, EModelEndpoint.agents], { expiresAt: '' });
-  queryClient.setQueryData([QueryKeys.name, EModelEndpoint.assistants], { expiresAt: '' });
   queryClient.setQueryData([QueryKeys.messages, conversation.conversationId], []);
   queryClient.setQueryData([QueryKeys.messages, 'other-chat'], []);
   queryClient.setQueryData([QueryKeys.messages, 'chat-b'], []);
-  queryClient.setQueryData([QueryKeys.assistant, EModelEndpoint.assistants, 'asst_test'], {
-    id: 'asst_test',
-    model: 'gpt-4o',
-  });
   queryClient.setQueryData([QueryKeys.toolAuth, 'web_search'], { authenticated: false });
   queryClient.setQueryData([QueryKeys.toolFavorites], []);
   queryClient.setQueryData([QueryKeys.skillStates], {});
@@ -814,9 +809,8 @@ describe('ChatForm URL submission', () => {
       setDraft({ id: getNewConversationDraftId(), value: savedText });
       const view = mountComposer({
         ...initialConversation,
-        conversationId: 'existing-assistants-chat',
-        endpoint: EModelEndpoint.assistants,
-        assistant_id: 'asst_test',
+        conversationId: 'existing-provider-chat',
+        endpoint: EModelEndpoint.anthropic,
       });
       await act(async () => jest.advanceTimersByTime(100));
       expect(screen.getByTestId('text-input')).toHaveValue('hi');
@@ -872,8 +866,7 @@ describe('ChatForm URL submission', () => {
       const sourceConversation = {
         ...initialConversation,
         conversationId: 'existing-chat',
-        endpoint: EModelEndpoint.assistants,
-        assistant_id: 'asst_test',
+        endpoint: EModelEndpoint.anthropic,
       };
       setDraft({ id: sourceConversation.conversationId, value: sourceDraft });
       const view = mountComposer(sourceConversation);
@@ -907,8 +900,7 @@ describe('ChatForm URL submission', () => {
     const sourceConversation = {
       ...initialConversation,
       conversationId: 'existing-chat',
-      endpoint: EModelEndpoint.assistants,
-      assistant_id: 'asst_test',
+      endpoint: EModelEndpoint.anthropic,
     };
     setDraft({ id: sourceConversation.conversationId, value: 'original unsent draft' });
     setDraft({ id: 'other-chat', value: 'destination draft' });
@@ -1026,8 +1018,7 @@ describe('ChatForm URL submission', () => {
     const view = mountComposer({
       ...initialConversation,
       conversationId: 'existing-chat',
-      endpoint: EModelEndpoint.assistants,
-      assistant_id: 'asst_test',
+      endpoint: EModelEndpoint.anthropic,
     });
     await act(async () => jest.advanceTimersByTime(100));
     await act(async () => {
@@ -1055,8 +1046,7 @@ describe('ChatForm URL submission', () => {
         ...initialConversation,
         conversationId: 'existing-chat',
         chatProjectId: 'project-one',
-        endpoint: EModelEndpoint.assistants,
-        assistant_id: 'asst_test',
+        endpoint: EModelEndpoint.anthropic,
       });
       await act(async () => jest.advanceTimersByTime(100));
       expect(newConversation).toHaveBeenCalledWith(
@@ -1092,8 +1082,7 @@ describe('ChatForm URL submission', () => {
       ...initialConversation,
       conversationId: 'existing-chat',
       chatProjectId: 'project-one',
-      endpoint: EModelEndpoint.assistants,
-      assistant_id: 'asst_test',
+      endpoint: EModelEndpoint.anthropic,
     });
     await act(async () => jest.advanceTimersByTime(100));
     await act(async () => {
@@ -1115,8 +1104,7 @@ describe('ChatForm URL submission', () => {
       ...initialConversation,
       conversationId: 'existing-chat',
       chatProjectId: 'project-one',
-      endpoint: EModelEndpoint.assistants,
-      assistant_id: 'asst_test',
+      endpoint: EModelEndpoint.anthropic,
     });
     await act(async () => jest.advanceTimersByTime(100));
     setDraft({ id: getNewConversationDraftId(), value: 'destination draft' });

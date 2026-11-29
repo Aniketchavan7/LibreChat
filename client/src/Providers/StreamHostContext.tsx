@@ -7,11 +7,11 @@ import {
   extendActiveJobsGrace,
 } from '~/data-provider';
 import { useParentSubagentIndex } from '~/data-provider/Subagents/parents';
-import useEventServices, { useLegacyServices } from '~/hooks/SSE/services';
 import { useChatTransport } from '~/Providers/ChatTransportContext';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import { useResumableServices } from '~/hooks/SSE/resumable';
 import { useAuthContext } from '~/hooks/AuthContext';
+import useEventServices from '~/hooks/SSE/services';
 
 function useTransport() {
   const { token, isAuthenticated } = useAuthContext();
@@ -23,11 +23,9 @@ function useTransport() {
 }
 
 /** The app's services behind the stream bindings: the resumable stream's handlers, cache and
- *  transport, the Assistants stream, which carries its own response, and the signed-in transport
- *  other feeds attach through. */
+ *  transport, and the signed-in transport other feeds attach through. */
 export const appStreamHost: StreamHost = {
   useResumableServices,
-  useLegacyServices,
   useTransport,
   /** Observes the receipts `useSteering` fetches, without competing for the fetch. */
   useQueuedTurnReceipts: (conversationId) => useAgentQueuedTurns(conversationId, false),

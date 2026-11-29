@@ -139,10 +139,6 @@ export const conversationPreset: {
     }[];
     default: undefined;
   };
-  /* assistants */
-  assistant_id: {
-    type: StringConstructor;
-  };
   instructions: {
     type: StringConstructor;
   };
@@ -341,10 +337,6 @@ export const conversationPreset: {
       },
     ],
     default: undefined,
-  },
-  /* assistants */
-  assistant_id: {
-    type: String,
   },
   instructions: {
     type: String,

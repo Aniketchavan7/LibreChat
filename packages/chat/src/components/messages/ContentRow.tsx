@@ -1,10 +1,9 @@
 import { useMemo } from 'react';
 import { useLocalize } from '@librechat/client';
-import { isEphemeralAgentId } from 'librechat-data-provider';
+import { isEphemeralAgentId, isRetiredEndpoint } from 'librechat-data-provider';
 import type {
   AgentDisplay,
   TMessage,
-  Assistant,
   TAttachment,
   TConversation,
   SearchResultData,
@@ -39,7 +38,6 @@ export type ContentRowProps = {
   label: string;
   iconData: MessageIconData;
   agent?: AgentDisplay;
-  assistant?: Assistant;
   /** Whether the sender's name comes from configuration rather than the model. */
   hasConfiguredSender: boolean;
   /** Drops the avatar and name from a turn by the agent the header's model selector shows. */
@@ -89,24 +87,21 @@ function isSelectedAuthor({
   agent,
   index,
   message,
-  assistant,
   conversation,
   selectedSender,
   hasParallelContent,
 }: Pick<
   ContentRowProps,
-  | 'agent'
-  | 'index'
-  | 'message'
-  | 'assistant'
-  | 'conversation'
-  | 'selectedSender'
-  | 'hasParallelContent'
+  'agent' | 'index' | 'message' | 'conversation' | 'selectedSender' | 'hasParallelContent'
 >): boolean {
   if (message.isCreatedByUser === true || conversation == null) {
     return false;
   }
-  if (conversation.subagentThread != null) {
+  if (
+    conversation.subagentThread != null ||
+    isRetiredEndpoint(conversation.endpoint) ||
+    isRetiredEndpoint(conversation.endpointType)
+  ) {
     return false;
   }
   if (agent != null) {
@@ -114,10 +109,7 @@ function isSelectedAuthor({
   }
   /** A spec or endpoint turn runs as an ephemeral agent, whose id the server saves on the
    *  conversation; only a saved agent is another author. */
-  if (
-    assistant != null ||
-    (conversation.agent_id != null && !isEphemeralAgentId(conversation.agent_id))
-  ) {
+  if (conversation.agent_id != null && !isEphemeralAgentId(conversation.agent_id)) {
     return false;
   }
   return (
@@ -141,7 +133,6 @@ export default function ContentRow({
   label,
   iconData,
   agent,
-  assistant,
   hasConfiguredSender,
   hideSelectedAuthor = false,
   selectedSender,
@@ -177,7 +168,6 @@ export default function ContentRow({
       agent,
       index,
       message,
-      assistant,
       conversation,
       selectedSender,
       hasParallelContent,
@@ -185,10 +175,10 @@ export default function ContentRow({
 
   const author = useMemo(
     () => ({
-      icon: (renderIcon ?? renderMessageIcon)({ iconData, assistant, agent }),
+      icon: (renderIcon ?? renderMessageIcon)({ iconData, agent }),
       label,
     }),
-    [renderIcon, iconData, assistant, agent, label],
+    [renderIcon, iconData, agent, label],
   );
 
   return (
@@ -200,7 +190,6 @@ export default function ContentRow({
       hoverLabel={getHeaderHoverLabel(
         hasConfiguredSender,
         agent?.model,
-        assistant?.model,
         message.model,
         conversation?.model,
       )}

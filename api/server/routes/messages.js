@@ -4,7 +4,7 @@ const { logger, CLIENT_MESSAGE_SELECT, MEILI_SEARCH_LIMIT } = require('@librecha
 const {
   ContentTypes,
   feedbackSchema,
-  isAssistantsEndpoint,
+  isRetiredEndpoint,
   stripReasoningLabelMetadata,
 } = require('librechat-data-provider');
 const {
@@ -16,6 +16,7 @@ const {
   requireFeedbackEnabled,
   CHILD_THREAD_READ_ONLY_ERROR,
   isSubagentThreadWriteBlocked,
+  getRetiredConversationRefusal,
   createContentFilter,
   extractFeedbackContent,
   extractStoredMessageContent,
@@ -97,7 +98,7 @@ router.post(
   }),
 );
 
-async function rejectSubagentThreadWrite(req, res, conversationId) {
+async function rejectConversationWrite(req, res, conversationId) {
   const blocked = await isSubagentThreadWriteBlocked(
     {
       getConvo: async (...args) => {
@@ -115,6 +116,11 @@ async function rejectSubagentThreadWrite(req, res, conversationId) {
         : {}),
     },
   );
+  const refusal = getRetiredConversationRefusal(req.resolvedConversation);
+  if (refusal) {
+    res.status(409).json(refusal);
+    return true;
+  }
   if (!blocked) {
     return false;
   }
@@ -293,7 +299,7 @@ router.post('/branch', configMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Source message not found' });
     }
 
-    if (await rejectSubagentThreadWrite(req, res, sourceMessage.conversationId)) {
+    if (await rejectConversationWrite(req, res, sourceMessage.conversationId)) {
       return;
     }
 
@@ -436,7 +442,7 @@ router.post('/branch', configMiddleware, async (req, res) => {
 const artifactEditDeps = {
   getMessage: db.getMessage,
   saveMessage: db.saveMessage,
-  rejectSubagentThreadWrite,
+  rejectSubagentThreadWrite: rejectConversationWrite,
   assertStoredMessageMutationAllowed,
   findAllArtifacts,
   replaceArtifactContent,
@@ -484,7 +490,7 @@ router.get('/:conversationId', prepareMessageRequestValidation, async (req, res)
 
 router.post('/:conversationId', storedMessageMutationMiddleware, async (req, res) => {
   try {
-    if (await rejectSubagentThreadWrite(req, res, req.params.conversationId)) {
+    if (await rejectConversationWrite(req, res, req.params.conversationId)) {
       return;
     }
     /** Trace sampling and what started a turn are records only the server writes. */
@@ -561,7 +567,7 @@ router.put('/:conversationId/:messageId', messageMutationMiddleware, async (req,
     if (!message || message.conversationId !== conversationId) {
       return res.status(404).json({ error: 'Message not found' });
     }
-    if (await rejectSubagentThreadWrite(req, res, message.conversationId)) {
+    if (await rejectConversationWrite(req, res, message.conversationId)) {
       return;
     }
     const { text, index, model } = req.body;
@@ -621,7 +627,7 @@ router.put('/:conversationId/:messageId', messageMutationMiddleware, async (req,
       content: [{ [currentPartType]: text }],
     });
 
-    /** A text part is `string | { value, annotations }`. The Assistants thread sync
+    /** A text part is `string | { value, annotations }`. Historical provider messages
      *  persists the structured form with its file citations intact, and the editor
      *  reads it through the same union, so an edit has to be written into `value`
      *  rather than over the whole part. The same object is what gets counted below,
@@ -696,8 +702,8 @@ router.put(
         { context: 'updateFeedback' },
       );
 
-      // Best-effort: Assistants messages do not have deterministic AgentRun traces.
-      if (!isAssistantsEndpoint(updatedMessage.endpoint)) {
+      // Best-effort: Historical provider messages do not have AgentRun traces.
+      if (!isRetiredEndpoint(updatedMessage.endpoint)) {
         sendFeedbackScore({
           traceId: traceIdForMessage(updatedMessage.langfuseRunId ?? messageId),
           sampled: updatedMessage.langfuseSampled,
@@ -741,7 +747,7 @@ router.put(
 router.delete('/:conversationId/:messageId', validateMessageReq, async (req, res) => {
   try {
     const { conversationId, messageId } = req.params;
-    if (await rejectSubagentThreadWrite(req, res, conversationId)) {
+    if (await rejectConversationWrite(req, res, conversationId)) {
       return;
     }
     await db.deleteMessages({ messageId, conversationId, user: req.user.id });

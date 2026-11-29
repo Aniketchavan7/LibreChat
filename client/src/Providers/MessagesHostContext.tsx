@@ -18,7 +18,7 @@ import type {
   ForkConversation,
   MessageAudioProps,
 } from '@librechat/chat/react';
-import type { Assistant, TMessage } from 'librechat-data-provider';
+import type { TMessage } from 'librechat-data-provider';
 import {
   hasCopyableText,
   useNavigateToConvo,
@@ -35,7 +35,6 @@ import { PrivateText } from '~/components/Chat/Messages/PrivateText';
 import { FLAT_THREAD } from '~/components/Chat/Messages/Thread/flag';
 import MessageAudio from '~/components/Chat/Messages/MessageAudio';
 import MessageUsage from '~/components/Chat/Input/TokenUsage/Turn';
-import { useAssistantsMapContext } from './AssistantsMapContext';
 import Wakeup from '~/components/Chat/Messages/Content/Wakeup';
 import { useFileMapContext } from '~/Providers/FileMapContext';
 import Files from '~/components/Chat/Messages/Content/Files';
@@ -108,14 +107,6 @@ function useAppConversationMessages(
   return useCachedMessages(conversationId ?? '').data;
 }
 
-function useAppAssistant(
-  endpoint: string | null | undefined,
-  model: string | null | undefined,
-): Assistant | undefined {
-  const map = useAssistantsMapContext();
-  return map?.[endpoint ?? '']?.[model ?? ''];
-}
-
 function useAppMessageFeedback(conversationId: string, messageId: string): MessageFeedbackWrite {
   const { mutate } = useUpdateFeedbackMutation(conversationId, messageId);
   return mutate;
@@ -154,7 +145,6 @@ export const appMessagesHost: MessagesHost = {
   useGetMessages: useAppGetMessages,
   useHasPendingTurn: useAppHasPendingTurn,
   useConversationMessages: useAppConversationMessages,
-  useAssistant: useAppAssistant,
   useGetAddedConvo,
   useStreamedAttachments,
   useMessageFeedback: useAppMessageFeedback,

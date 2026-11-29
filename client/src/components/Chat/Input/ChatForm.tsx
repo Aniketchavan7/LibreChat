@@ -5,6 +5,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { isInlineablePastedText } from '@librechat/chat';
 import { useDirection } from '@radix-ui/react-direction';
+import { Constants, Permissions, PermissionTypes, isAgentsEndpoint } from 'librechat-data-provider';
 import {
   submitFromComposer,
   composerClearance,
@@ -23,13 +24,6 @@ import {
   showStopButtonByIndex,
   useComposerRestoreHost,
 } from '@librechat/chat/react';
-import {
-  Constants,
-  Permissions,
-  PermissionTypes,
-  isAgentsEndpoint,
-  isAssistantsEndpoint,
-} from 'librechat-data-provider';
 import type { TChatProject, TMessage, TConversation } from 'librechat-data-provider';
 import type { QueuedMessageContext } from '@librechat/chat';
 import type { SetterOrUpdater } from 'recoil';
@@ -228,15 +222,11 @@ const ChatForm = memo(function ChatForm({
     [conversation?.spec, startupConfig],
   );
   const filesLoading = useMemo(() => hasIncompleteFiles(files), [files]);
-  /** Agents and assistants carry their own tool configuration, so the composer's
+  /** Agents carry their own tool configuration, so the composer's
    *  ephemeral tool controls only apply elsewhere, and a spec can suppress them
    *  outright. Same gate the old `showEphemeralBadges` prop applied. */
   const showTools = useMemo(
-    () =>
-      !!endpoint &&
-      modelSpec?.hideBadgeRow !== true &&
-      !isAgentsEndpoint(endpoint) &&
-      !isAssistantsEndpoint(endpoint),
+    () => !!endpoint && modelSpec?.hideBadgeRow !== true && !isAgentsEndpoint(endpoint),
     [endpoint, modelSpec?.hideBadgeRow],
   );
   const conversationId = useMemo(
@@ -248,13 +238,6 @@ const ChatForm = memo(function ChatForm({
    *  before then would still carry it, so sending waits for the save as it does for an upload. */
   const savingFileChoice = useFileExclusionPending(conversationId);
   const filesBusy = filesLoading || savingFileChoice;
-  /**
-   * The quote feature merges excerpts server-side in `BaseClient.sendMessage`,
-   * which the Assistants endpoints bypass, so hide the UI there rather than
-   * letting users queue quotes the assistant never receives.
-   */
-  const quotesEnabled = useMemo(() => !isAssistantsEndpoint(endpoint), [endpoint]);
-
   const disableInputs = !!requiresKey;
 
   /** Skipped on touchscreens so a tap does not raise the keyboard. */
@@ -516,7 +499,7 @@ const ChatForm = memo(function ChatForm({
   const autoDirection = textValue ? 'auto' : interfaceDirection;
   const textDirection = chatDirection === 'auto' ? autoDirection : chatDirection;
 
-  const composerItems = useComposerItems(conversationId, quotesEnabled);
+  const composerItems = useComposerItems(conversationId, true);
   const attachTarget = useAttachTarget(conversation, disableInputs);
   const hasPromptsAccess = useHasAccess({
     permissionType: PermissionTypes.PROMPTS,
@@ -591,8 +574,8 @@ const ChatForm = memo(function ChatForm({
   }, [files]);
 
   /* The abort is generation-scoped and inert until the start POST installs the
-     epoch; assistants abort through their own path and need no epoch. */
-  const canStop = stopsUnnamed || steering.canControlGeneration || isAssistantsEndpoint(endpoint);
+     epoch. */
+  const canStop = stopsUnnamed || steering.canControlGeneration;
 
   /* Memoized for `memo(Bar)`: an inline element is a new identity every render,
      and this component re-renders on every keystroke. `Actions` reads the draft
@@ -732,7 +715,7 @@ const ChatForm = memo(function ChatForm({
       surfaceRef={composerBoxRef}
       onFocusDraft={focusTextArea}
       /* Primary composer owns the selection popup so split-view doesn't double it. */
-      quote={index === 0 && quotesEnabled && <QuoteButton conversationId={conversationId} />}
+      quote={index === 0 && <QuoteButton conversationId={conversationId} />}
       queue={
         steering.enabled && (
           <Queue
@@ -773,7 +756,6 @@ const ChatForm = memo(function ChatForm({
                 textAreaRef={textAreaRef}
                 commandChar="+"
                 placeholder="com_ui_add_model_preset"
-                includeAssistants={false}
               />
             </Suspense>
           )}
@@ -1021,7 +1003,6 @@ function ChatFormWrapper({
       conversation?.endpoint,
       conversation?.endpointType,
       conversation?.agent_id,
-      conversation?.assistant_id,
       conversation?.spec,
       conversation?.useResponsesApi,
       conversation?.model,

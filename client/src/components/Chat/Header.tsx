@@ -7,7 +7,6 @@ import {
   Constants,
   PermissionTypes,
   Permissions,
-  isAssistantsEndpoint,
   isForcedTemporaryRetention,
 } from 'librechat-data-provider';
 import { OpenSidebar, PresetsMenu, NewChat, HeaderMenu } from './Menus';
@@ -129,7 +128,7 @@ function Header({
             <BookmarkMenu />
           </div>
         )}
-        {hasAccessToMultiConvo === true && (
+        {!readOnly && hasAccessToMultiConvo === true && (
           <div className={cn('items-center empty:hidden', isSmallScreen ? 'hidden' : 'flex')}>
             <AddMultiConvo />
           </div>
@@ -151,7 +150,7 @@ function Header({
             agentId={conversation?.agent_id}
             isSubmitting={isSubmitting}
             autoOpen={interfaceConfig.sessionRailAutoOpen !== false}
-            files={!isAssistantsEndpoint(conversation?.endpoint)}
+            files={!readOnly}
           />
         )}
         {startupConfig != null && !sessionRail && !isNewChat && parentConversationId == null && (

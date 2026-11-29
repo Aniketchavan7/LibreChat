@@ -27,7 +27,6 @@ let mockEndpointsQuery = {
   refetch: mockRefetchEndpoints,
 };
 const mockRoles = { USER: {} };
-let mockAssistantListMap = {};
 const mockNewConversation = jest.fn(({ template }: { template?: Partial<TConversation> }) => {
   mockConversation = { conversationId: 'new', ...template };
   getDefaultStore().set(submissionByIndex(0), {} as TSubmission);
@@ -76,7 +75,6 @@ jest.mock('~/data-provider', () => ({
   },
 }));
 jest.mock('~/hooks', () => ({
-  useAssistantListMap: () => mockAssistantListMap,
   useIdChangeEffect: () => {},
   useAppStartup: () => {},
   useNewConvo: () => ({ newConversation: mockNewConversation }),
@@ -145,7 +143,6 @@ beforeEach(() => {
   };
   mockConversation = { conversationId: 'chat-a' };
   mockHasSetConversation.current = true;
-  mockAssistantListMap = {};
   mockFetchConversation.mockImplementation(async (id: string) => ({ conversationId: id }));
   getDefaultStore().set(submissionByIndex(0), null);
 });
@@ -314,8 +311,7 @@ it('allows retry after a failed history load without replacing the departing dra
   expect(consoleError).toHaveBeenCalledWith(new Error('offline'));
 });
 
-it('waits for the conversation record even when assistant catalogs are already loaded', async () => {
-  mockAssistantListMap = { assistants: {}, azureAssistants: {} };
+it('waits for the conversation record even when endpoint catalogs are already loaded', async () => {
   mockFetchConversation.mockReturnValue(new Promise(() => {}));
   const { router } = setup(['/c/chat-b', '/c/chat-a']);
   await act(async () => {

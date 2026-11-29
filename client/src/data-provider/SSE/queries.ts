@@ -60,7 +60,7 @@ const processedTitles = new Set<string>();
  * `immediate` default. */
 const deferredTitles = new Set<string>();
 
-/** Listeners to notify when queue changes (for non-resumable streams like assistants) */
+/** Listeners to notify when queue changes */
 const queueListeners = new Set<() => void>();
 
 /** Queue a conversation for title generation (call when starting new conversation) */

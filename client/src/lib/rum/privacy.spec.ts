@@ -287,8 +287,6 @@ it.each([
   '/api/mcp/servers',
   '/api/mcp/servers/server-123',
   '/api/agents/actions/agent-123',
-  '/api/assistants/v1/actions/assistant-123',
-  '/api/assistants/v2/actions/assistant-123',
   '/api/actions/action-123/oauth/callback',
   '/api/pull-requests/oauth/connect',
   '/api/admin/login/local',
