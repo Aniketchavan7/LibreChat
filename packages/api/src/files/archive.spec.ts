@@ -188,7 +188,6 @@ it.each([
   [FileSources.s3, { filepath: s3URL.replace('owner', 'someone'), storageKey: key }],
   [FileSources.s3, { filepath: s3URL, storageKey: `${key}.other` }],
   [FileSources.s3, { filepath: s3URL, tenantId: 'other' }],
-  [FileSources.cloudfront, { filepath: cdnURL.replace('r/us-east-2/', '') }],
   [FileSources.cloudfront, { filepath: cdnURL, storageKey: cdnKey, storageRegion: 'us-west-2' }],
   [FileSources.cloudfront, { filepath: cdnURL.replace('/origin/', '/another-origin/') }],
   [
@@ -225,27 +224,31 @@ it.each([
   expect(deps.adapters[source].deleteFile).not.toHaveBeenCalled();
 });
 
-it('reads a CloudFront copy from its recorded region without deleting against another origin', async () => {
-  const { getOpenAIFileStream, deleteOpenAIFile, deps, stream, files } = setup();
-  deps.getImageSource.mockReturnValue(FileSources.cloudfront);
-  const request = { ...req, user: { ...req.user, tenantId: 'tenant' } };
-  const storageRegion = 'us-west-2';
-  const storageKey = cdnKey.replace('us-east-2', storageRegion);
-  const file = {
-    ...image,
-    filepath: cdnURL.replace(cdnKey, storageKey),
-    tenantId: 'tenant',
-    storageRegion,
-    storageKey,
-  };
-  await expect(getOpenAIFileStream(request, file)).resolves.toBe(stream);
-  expect(deps.adapters.cloudfront.getDownloadStream).toHaveBeenCalledWith(request, storageKey);
-  await expect(deleteOpenAIFile(request, file)).rejects.toThrow(
-    'Archived file storage is unavailable',
-  );
-  expect(deps.adapters.cloudfront.deleteFile).not.toHaveBeenCalled();
-  expect(files.delete).not.toHaveBeenCalled();
-});
+it.each([
+  ['from another region', 'us-west-2', cdnKey.replace('us-east-2', 'us-west-2')],
+  ['from before regional keys were enabled', undefined, cdnKey.replace('r/us-east-2/', '')],
+] as const)(
+  'reads a CloudFront copy %s without an unverified deletion',
+  async (_, storageRegion, storageKey) => {
+    const { getOpenAIFileStream, deleteOpenAIFile, deps, stream, files } = setup();
+    deps.getImageSource.mockReturnValue(FileSources.cloudfront);
+    const request = { ...req, user: { ...req.user, tenantId: 'tenant' } };
+    const file = {
+      ...image,
+      filepath: cdnURL.replace(cdnKey, storageKey),
+      tenantId: 'tenant',
+      storageRegion,
+      storageKey,
+    };
+    await expect(getOpenAIFileStream(request, file)).resolves.toBe(stream);
+    expect(deps.adapters.cloudfront.getDownloadStream).toHaveBeenCalledWith(request, storageKey);
+    await expect(deleteOpenAIFile(request, file)).rejects.toThrow(
+      'Archived file storage is unavailable',
+    );
+    expect(deps.adapters.cloudfront.deleteFile).not.toHaveBeenCalled();
+    expect(files.delete).not.toHaveBeenCalled();
+  },
+);
 
 it('permits a copy-only download but never deletes the copy without trusted Files credentials', async () => {
   const { getOpenAIFileStream, deleteOpenAIFile, deps, stream } = setup({

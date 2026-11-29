@@ -190,7 +190,7 @@ async function getImageCopy(
       const key =
         source === FileSources.s3 ? getS3ImageKey(url, env) : base && pathBelow(url, base);
       const parsed = key && !key.startsWith('/') && deps.parseS3Key(key);
-      // The CloudFront delete adapter only removes objects in the configured S3 origin.
+      // Reads use the recorded key layout; deletion needs an unambiguous local origin.
       const region = cdn?.storageRegion ?? env.AWS_REGION;
       if (
         key &&
@@ -199,9 +199,8 @@ async function getImageCopy(
         parsed.userId === owner &&
         (parsed.tenantId ?? null) === (file.tenantId?.toString() ?? null) &&
         (source === FileSources.cloudfront || (!parsed.useInlinePath && !parsed.storageRegion)) &&
-        (parsed.storageRegion
-          ? operation === 'read' || parsed.storageRegion === region
-          : !cdn?.includeRegionInPath) &&
+        (operation === 'read' ||
+          (parsed.storageRegion ? parsed.storageRegion === region : !cdn?.includeRegionInPath)) &&
         (storageRegion == null || storageRegion === parsed.storageRegion) &&
         (storageKey == null || storageKey === key) &&
         isImageName(parsed.fileName)
