@@ -5,6 +5,7 @@ const {
   getProxyDispatcher,
   getAzureContainerClient,
   getCloudFrontConfig,
+  initializeCloudFront,
   getFirebaseStorage,
   parseS3Key,
   getS3FileStream,
@@ -15,7 +16,6 @@ const {
 const { deleteLocalFile, getLocalFileStream } = require('../Local/crud');
 const { deleteFirebaseFile, getFirebaseFileStream } = require('../Firebase/crud');
 const { deleteFileFromAzure, getAzureFileStream } = require('../Azure/crud');
-const { getFileStrategy } = require('~/server/utils/getFileStrategy');
 const { getUserKeyValues } = require('~/models');
 
 module.exports = createArchiveFileHandlers({
@@ -23,9 +23,9 @@ module.exports = createArchiveFileHandlers({
     return process.env;
   },
   getUserKeyValues,
-  getImageSource: (config) => getFileStrategy(config, { isImage: true }),
   getAzureContainerClient,
   getCloudFrontConfig,
+  initializeCloudFront,
   getFirebaseStorage,
   parseS3Key,
   adapters: {

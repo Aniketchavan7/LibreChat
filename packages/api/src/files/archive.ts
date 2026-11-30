@@ -67,7 +67,7 @@ type ImageStorage = {
     storageRegion?: string;
     useInlinePath?: boolean;
   } | null;
-  getImageSource: (config: AppConfig) => string;
+  initializeCloudFront: (config: NonNullable<AppConfig['cloudfront']>) => boolean;
   getCloudFrontConfig: () => {
     domain: string;
     storageRegion?: string;
@@ -181,47 +181,67 @@ async function getImageCopy(
     }
     const url = httpURL(filepath);
     if (!url || url.hash || !config) return;
-    const source = deps.getImageSource(config);
-    if (source === FileSources.s3 || source === FileSources.cloudfront) {
-      const { env } = deps;
-      if (!env.AWS_BUCKET_NAME || !env.AWS_REGION) return;
-      const cdn = source === FileSources.cloudfront ? deps.getCloudFrontConfig() : null;
+
+    const { env } = deps;
+    if (env.AWS_BUCKET_NAME && env.AWS_REGION) {
+      const running = deps.getCloudFrontConfig();
+      const cdn = running ?? config.cloudfront;
       const base = cdn?.domain ? httpURL(cdn.domain) : undefined;
-      const key =
-        source === FileSources.s3 ? getS3ImageKey(url, env) : base && pathBelow(url, base);
-      const parsed = key && !key.startsWith('/') && deps.parseS3Key(key);
-      // Reads use the recorded key layout; deletion needs an unambiguous local origin.
-      const region = cdn?.storageRegion ?? env.AWS_REGION;
-      if (
-        key &&
-        parsed &&
-        parsed.basePath === 'images' &&
-        parsed.userId === owner &&
-        (parsed.tenantId ?? null) === (file.tenantId?.toString() ?? null) &&
-        (source === FileSources.cloudfront || (!parsed.useInlinePath && !parsed.storageRegion)) &&
-        (operation === 'read' ||
-          (parsed.storageRegion ? parsed.storageRegion === region : !cdn?.includeRegionInPath)) &&
-        (storageRegion == null || storageRegion === parsed.storageRegion) &&
-        (storageKey == null || storageKey === key) &&
-        isImageName(parsed.fileName)
-      ) {
-        return { source, filepath: key, storageKey: key };
+      const cdnKey = base && pathBelow(url, base);
+      const s3Key = getS3ImageKey(url, env);
+      if (cdnKey != null || s3Key != null) {
+        // Never guess which copy to remove when the storage origins overlap.
+        if (cdnKey != null && s3Key != null) return;
+        const key = cdnKey ?? s3Key;
+        const parsed = key && !key.startsWith('/') && deps.parseS3Key(key);
+        const region = cdn?.storageRegion ?? env.AWS_REGION;
+        if (
+          !key ||
+          !parsed ||
+          parsed.basePath !== 'images' ||
+          parsed.userId !== owner ||
+          (parsed.tenantId ?? null) !== (file.tenantId?.toString() ?? null) ||
+          (storageRegion != null && storageRegion !== parsed.storageRegion) ||
+          (storageKey != null && storageKey !== key) ||
+          !isImageName(parsed.fileName)
+        ) {
+          return;
+        }
+        if (cdnKey != null) {
+          // Reads use the recorded key layout; deletion needs a verified local origin.
+          if (
+            operation === 'delete' &&
+            (parsed.storageRegion ? parsed.storageRegion !== region : cdn?.includeRegionInPath)
+          ) {
+            return;
+          }
+          if (!running && (!config.cloudfront || !deps.initializeCloudFront(config.cloudfront))) {
+            return;
+          }
+          return { source: FileSources.cloudfront, filepath: key, storageKey: key };
+        }
+        if (!parsed.useInlinePath && !parsed.storageRegion) {
+          return { source: FileSources.s3, filepath: key, storageKey: key };
+        }
+        return;
       }
-    } else if (!hasKey && source === FileSources.firebase) {
+    }
+
+    if (hasKey) return;
+    if (url.origin === 'https://firebasestorage.googleapis.com') {
       const storage = deps.getFirebaseStorage();
       if (!storage) return;
       const bucket = ref(storage).bucket;
-      const base = new URL(
-        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o/`,
-      );
+      const base = new URL(`/v0/b/${encodeURIComponent(bucket)}/o/`, url.origin);
       const key = pathBelow(url, base);
       if (!key || !isImageKey(key, owner)) return;
       const target = new URL(encodeURIComponent(key), base);
       target.searchParams.set('alt', 'media');
       const token = url.searchParams.get('token');
       if (token) target.searchParams.set('token', token);
-      return { source, filepath: target.href };
-    } else if (!hasKey && source === FileSources.azure_blob) {
+      return { source: FileSources.firebase, filepath: target.href };
+    }
+    if (env.AZURE_STORAGE_CONNECTION_STRING || env.AZURE_STORAGE_ACCOUNT_NAME) {
       const container = await deps.getAzureContainerClient();
       const base = container && httpURL(container.url);
       if (!container || !base) return;
@@ -229,7 +249,7 @@ async function getImageCopy(
       if (!key || !isImageKey(key, owner)) return;
       const target = `${base.origin}${base.pathname.replace(/\/+$/, '')}/${key.split('/').map(encodeURIComponent).join('/')}`;
       if (extractAzureBlobPath(target, container.containerName) === key) {
-        return { source, filepath: target };
+        return { source: FileSources.azure_blob, filepath: target };
       }
     }
   } catch {

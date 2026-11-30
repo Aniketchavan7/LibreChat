@@ -1,13 +1,14 @@
 import { Readable } from 'node:stream';
 import { getStorage } from 'firebase/storage';
 import { initializeApp, deleteApp } from 'firebase/app';
-import { FileContext, FileSources } from 'librechat-data-provider';
+import { FileContext, FileSources, cloudfrontConfigSchema } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
 import { createArchiveFileHandlers } from './archive';
 import { parseS3Key } from '~/storage/s3/crud';
 
 const config = {
   paths: { publicPath: '/fixture/public', imageOutput: '/fixture/public/images' },
+  fileStrategies: { image: FileSources.local, document: FileSources.s3 },
 } as AppConfig;
 const req = { user: { id: 'owner' }, config };
 const name = '12345678-1234-4321-8123-123456789abc__copy.webp';
@@ -25,6 +26,11 @@ const image = {
   filepath: `/${key}`,
 };
 const aws = { AWS_REGION: 'us-east-2', AWS_BUCKET_NAME: 'archive-bucket' };
+const env = {
+  ASSISTANTS_API_KEY: 'archive-key',
+  AZURE_STORAGE_ACCOUNT_NAME: 'account',
+  ...aws,
+};
 const s3URL = `https://archive-bucket.s3.us-east-2.amazonaws.com/${key}?X-Amz-Signature=old`;
 const cdnKey = `i/r/us-east-2/t/tenant/${key}`;
 const cdnURL = `https://cdn.example.test/origin/${cdnKey}`;
@@ -33,7 +39,7 @@ const blobURL = `http://127.0.0.1:10000/account/container/${key}`;
 const firebase = initializeApp({ storageBucket: 'archive.firebasestorage.app' }, 'archive-fixture');
 afterAll(() => deleteApp(firebase));
 
-function setup(env: NodeJS.ProcessEnv = { ASSISTANTS_API_KEY: 'archive-key', ...aws }) {
+function setup(storageEnv: NodeJS.ProcessEnv = env) {
   const stream = Readable.from(['archive']);
   const files = {
     content: jest.fn().mockResolvedValue({ body: stream }),
@@ -44,11 +50,11 @@ function setup(env: NodeJS.ProcessEnv = { ASSISTANTS_API_KEY: 'archive-key', ...
     deleteFile: jest.fn().mockResolvedValue(undefined),
   });
   const deps = {
-    env,
+    env: storageEnv,
     parseS3Key,
     getUserKeyValues: jest.fn(),
     createClient: jest.fn().mockReturnValue({ files }),
-    getImageSource: jest.fn().mockReturnValue(FileSources.local),
+    initializeCloudFront: jest.fn().mockReturnValue(true),
     getCloudFrontConfig: jest.fn().mockReturnValue({
       domain: 'https://cdn.example.test/origin/',
       storageRegion: 'us-east-2',
@@ -122,10 +128,10 @@ it.each([
   ],
   [FileSources.azure_blob, `${blobURL}?sig=old`, blobURL],
 ] as const)(
-  'reads and deletes a normalized %s copy before deleting the provider file',
+  'reads and deletes a historical %s copy regardless of the upload strategy',
   async (source, filepath, target) => {
     const { deleteOpenAIFile, getOpenAIFileStream, deps, files, stream } = setup();
-    deps.getImageSource.mockReturnValue(source);
+
     const tenant = source === FileSources.cloudfront ? 'tenant' : undefined;
     const request = { ...req, user: { ...req.user, tenantId: tenant } };
     const file = {
@@ -156,6 +162,40 @@ it.each([
   },
 );
 
+it('initializes configured CloudFront only for a validated archive copy', async () => {
+  const { getOpenAIFileStream, deps, stream } = setup();
+  deps.getCloudFrontConfig.mockReturnValue(null);
+  const cloudfront = cloudfrontConfigSchema.parse({
+    domain: 'https://cdn.example.test/origin/',
+    storageRegion: 'us-east-2',
+    includeRegionInPath: true,
+  });
+  const request = { config: { ...config, cloudfront }, user: { ...req.user, tenantId: 'tenant' } };
+  const file = { ...image, tenantId: 'tenant', storageKey: cdnKey, filepath: cdnURL };
+  await expect(getOpenAIFileStream(request, { ...file, storageKey: key })).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.initializeCloudFront).not.toHaveBeenCalled();
+  await expect(getOpenAIFileStream(request, file)).resolves.toBe(stream);
+  expect(deps.initializeCloudFront).toHaveBeenCalledWith(cloudfront);
+  expect(deps.adapters.cloudfront.getDownloadStream).toHaveBeenCalledWith(request, cdnKey);
+});
+
+it('refuses a copy when its retained CloudFront configuration cannot initialize', async () => {
+  const { deleteOpenAIFile, deps } = setup();
+  deps.getCloudFrontConfig.mockReturnValue(null);
+  deps.initializeCloudFront.mockReturnValue(false);
+  const cloudfront = cloudfrontConfigSchema.parse({ domain: 'https://cdn.example.test/origin/' });
+  const request = { config: { ...config, cloudfront }, user: { ...req.user, tenantId: 'tenant' } };
+  const file = { ...image, tenantId: 'tenant', storageKey: cdnKey, filepath: cdnURL };
+  await expect(deleteOpenAIFile(request, file)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.initializeCloudFront).toHaveBeenCalledWith(cloudfront);
+  expect(deps.adapters.cloudfront.deleteFile).not.toHaveBeenCalled();
+  expect(deps.createClient).not.toHaveBeenCalled();
+});
+
 it('accepts the configured path-style S3 endpoint for Azure Assistants uploads', async () => {
   const { getOpenAIFileStream, deleteOpenAIFile, deps } = setup({
     ...aws,
@@ -164,7 +204,7 @@ it('accepts the configured path-style S3 endpoint for Azure Assistants uploads',
     AZURE_ASSISTANTS_API_KEY: 'archive-key',
     AZURE_ASSISTANTS_BASE_URL: 'https://openai.example.test/openai',
   });
-  deps.getImageSource.mockReturnValue(FileSources.s3);
+
   const file = {
     ...image,
     source: FileSources.azure,
@@ -206,7 +246,7 @@ it.each([
   ],
 ] as const)('rejects a mismatched %s archive record before dispatch', async (source, override) => {
   const { getOpenAIFileStream, deleteOpenAIFile, deps } = setup();
-  deps.getImageSource.mockReturnValue(source);
+
   const request = { ...req, user: { ...req.user, tenantId: 'tenant' } };
   const file = {
     ...image,
@@ -231,7 +271,7 @@ it.each([
   'reads a CloudFront copy %s without an unverified deletion',
   async (_, storageRegion, storageKey) => {
     const { getOpenAIFileStream, deleteOpenAIFile, deps, stream, files } = setup();
-    deps.getImageSource.mockReturnValue(FileSources.cloudfront);
+
     const request = { ...req, user: { ...req.user, tenantId: 'tenant' } };
     const file = {
       ...image,
@@ -270,7 +310,7 @@ it('permits a copy-only download but never deletes the copy without trusted File
 
 it('does not report the whole file missing when an unconfirmed copy delete fails', async () => {
   const { deleteOpenAIFile, deps, files } = setup();
-  deps.getImageSource.mockReturnValue(FileSources.s3);
+
   const error = Object.assign(new Error('Bucket not found'), { status: 404 });
   deps.adapters.s3.deleteFile.mockRejectedValue(error);
   await expect(deleteOpenAIFile(req, { ...image, filepath: s3URL })).rejects.toMatchObject({
