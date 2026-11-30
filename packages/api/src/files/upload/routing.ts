@@ -3,6 +3,7 @@ import {
   EModelEndpoint,
   EToolResources,
   mergeFileConfig,
+  isRetiredEndpoint,
   isExplicitMimeConfig,
   isOpenAILikeProvider,
   isKnownProviderIdentifier,
@@ -12,9 +13,26 @@ import {
   isSpeechProviderConfigured,
   getCustomEndpointProvider,
 } from 'librechat-data-provider';
+import type { Response } from 'express';
 import type { ServerRequest } from '~/types';
 import { UnsupportedProviderAudioError } from './errors';
 import { getAudioFormat } from '~/files/encode/utils';
+
+/** Returns true after replying to a retired upload request. */
+export function rejectRetiredUpload(
+  res: Response,
+  metadata: { endpoint?: unknown; assistant_id?: unknown } | null | undefined,
+): boolean {
+  const endpoint = metadata?.endpoint;
+  if (
+    (typeof endpoint === 'string' && isRetiredEndpoint(endpoint)) ||
+    metadata?.assistant_id != null
+  ) {
+    res.status(410).json({ message: 'This upload endpoint has been retired' });
+    return true;
+  }
+  return false;
+}
 
 /** The subset of an agent record this module reads. */
 export interface UploadAgent {

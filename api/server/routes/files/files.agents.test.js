@@ -428,6 +428,22 @@ describe('File Routes - Agent Files Endpoint', () => {
       return testApp;
     };
 
+    it.each([{ endpoint: 'assistants' }, { endpoint: 'openAI', assistant_id: 'saved' }])(
+      'rejects retired upload metadata before processing and cleans up the staged file (%j)',
+      async (metadata) => {
+        const app = createAppWithUser(otherUserId);
+        const response = await request(app)
+          .post('/files')
+          .set('Accept', 'text/event-stream')
+          .send(metadata);
+
+        expect(response.status).toBe(410);
+        expect(response.body).toEqual({ message: 'This upload endpoint has been retired' });
+        expect(processAgentFileUpload).not.toHaveBeenCalled();
+        expect(fs.unlink).toHaveBeenCalledWith('/tmp/test.txt');
+      },
+    );
+
     it.each([
       [false, 'application/json'],
       [true, 'text/event-stream'],

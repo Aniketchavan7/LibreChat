@@ -20,6 +20,7 @@ const {
   startUploadSseStream,
   sendUploadPolicyError,
   resolveUploadErrorMessage,
+  rejectRetiredUpload,
   verifyAgentUploadPermission,
   createCodeExecutionRouteKey,
   getCodeExecutionBaseUrl,
@@ -38,7 +39,6 @@ const {
   EToolResources,
   PermissionBits,
   checkOpenAIStorage,
-  isRetiredEndpoint,
   hasActivePiiPatterns,
   mergeFileConfig,
 } = require('librechat-data-provider');
@@ -742,11 +742,8 @@ const handleFileUpload = async (req, res) => {
   };
 
   try {
-    if (
-      (typeof metadata.endpoint === 'string' && isRetiredEndpoint(metadata.endpoint)) ||
-      metadata.assistant_id != null
-    ) {
-      return res.status(410).json({ message: 'This upload endpoint has been retired' });
+    if (rejectRetiredUpload(res, metadata)) {
+      return;
     }
     req.file.originalname = sanitizeFilename(req.file.originalname);
 
