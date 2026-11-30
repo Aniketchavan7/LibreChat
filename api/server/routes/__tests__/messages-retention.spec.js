@@ -148,6 +148,7 @@ describe('message writes that bypass conversation retention', () => {
         {
           ctx: expect.objectContaining({ userId, interfaceConfig }),
           conversationId,
+          messageId,
         },
       );
     });
@@ -246,6 +247,7 @@ describe('message writes that bypass conversation retention', () => {
         {
           ctx: expect.objectContaining({ userId, interfaceConfig }),
           conversationId,
+          messageId: saveMessage.mock.calls[0][1].messageId,
         },
       );
     });
