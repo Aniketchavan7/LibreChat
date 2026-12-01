@@ -196,9 +196,14 @@ describe('the upkeep a subscription save asks for', () => {
     );
   });
 
+  it('lets a change that could not be recorded fail the request', async () => {
+    bump.mockRejectedValueOnce(new Error('store down'));
+    await expect(upkeep().changed(connection.id)).rejects.toThrow('store down');
+    expect(nudge).not.toHaveBeenCalled();
+  });
+
   it('records the change and wakes the job, which applies it; nothing is reconciled inline', async () => {
-    upkeep().changed(connection.id);
-    await new Promise((resolve) => setImmediate(resolve));
+    await upkeep().changed(connection.id);
     expect(bump).toHaveBeenCalledWith(connection.id);
     expect(nudge).toHaveBeenCalled();
     expect(hooks.reconcile).not.toHaveBeenCalled();
@@ -206,14 +211,14 @@ describe('the upkeep a subscription save asks for', () => {
 });
 
 describe('the reconcile job', () => {
-  const job = (pending: string[], leads: () => Promise<boolean>) =>
+  const job = (pending: string[], leads: () => Promise<boolean>, canArm = () => true) =>
     createTokenReconciler({
       getAppConfig: async () => config,
       env: {},
       providers: { get: () => ({ admit: () => null, tokens: hooks }) },
       pending: async () => pending,
       leads,
-      canArm: () => true,
+      canArm,
     });
 
   it('runs on the leader only, one connection at a time, in order', async () => {
@@ -251,11 +256,27 @@ describe('the reconcile job', () => {
       return true;
     });
     const reconciler = job(['a'], async () => true);
+    // Before it is started, a wake does nothing.
     reconciler.nudge();
+    expect(calls).toBe(0);
+    await reconciler.initialize();
     reconciler.nudge();
     reconciler.nudge();
     await new Promise((resolve) => setTimeout(resolve, 50));
     await reconciler.stop();
     expect(calls).toBe(2);
+  });
+
+  it('never runs where the replicas cannot coordinate, not even when a request wakes it', async () => {
+    const reconciler = job(
+      ['a'],
+      async () => true,
+      () => false,
+    );
+    await reconciler.initialize();
+    reconciler.nudge();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await reconciler.stop();
+    expect(hooks.reconcile).not.toHaveBeenCalled();
   });
 });

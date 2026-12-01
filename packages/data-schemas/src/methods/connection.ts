@@ -199,7 +199,7 @@ export type Connections = {
    * Every tenant's token connections whose webhooks are behind what is wanted, or which are being
    * removed, the ones reconciled longest ago first, at most `limit`.
    */
-  pending: (limit: number) => Promise<string[]>;
+  pending: (limit: number, refreshMs?: number) => Promise<string[]>;
   /** The webhooks of the caller's token connections among `ids`, by connection id. */
   hooks: (ids: string[]) => Promise<Map<string, ConnectionHook[]>>;
   /**
@@ -748,8 +748,9 @@ export function createConnections(mongoose: typeof import('mongoose')): Connecti
     return found(row);
   }
 
-  async function pending(limit: number): Promise<string[]> {
+  async function pending(limit: number, refreshMs?: number): Promise<string[]> {
     if (limit < 1) return [];
+    const stale = refreshMs == null ? [] : [{ hooksAt: { $lt: new Date(Date.now() - refreshMs) } }];
     const rows = await runAsSystem(async () =>
       Model.find(
         {
@@ -757,6 +758,7 @@ export function createConnections(mongoose: typeof import('mongoose')): Connecti
           $or: [
             { removing: true },
             { $expr: { $gt: [{ $ifNull: ['$desired', 0] }, { $ifNull: ['$applied', 0] }] } },
+            ...stale,
           ],
         },
         { id: 1 },

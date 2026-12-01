@@ -864,7 +864,7 @@ describe('a subscription on a GitHub token connection', () => {
     ).id;
   const upkeep = (answer: Awaited<ReturnType<TokenUpkeep['check']>>) => ({
     check: jest.fn(async () => answer),
-    changed: jest.fn(),
+    changed: jest.fn(async () => undefined),
   });
 
   it('is saved only where its token may make its webhooks, and makes them at once', async () => {
@@ -902,6 +902,17 @@ describe('a subscription on a GitHub token connection', () => {
       expect(refused.changed).not.toHaveBeenCalled();
     }
     expect(await stored()).toBe(before);
+  });
+
+  it('fails a save whose change of webhooks could not be recorded', async () => {
+    const connection = await token();
+    const failing = upkeep('ok');
+    failing.changed.mockRejectedValueOnce(new Error('store down'));
+    const res = await request(build(undefined, failing))
+      .post('/subscriptions')
+      .send(body(connection, { filters: { repositories: ['octo/widgets'] } }));
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ code: 'subscription_unavailable' });
   });
 
   it('asks nothing of an install of the app', async () => {

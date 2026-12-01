@@ -112,6 +112,13 @@ describe('a GitHub token connection', () => {
     await expect(connections.pending(10)).resolves.toEqual([first.id]);
     await expect(connections.settle(first.id, hooks, 3)).resolves.toBe(true);
     await expect(connections.pending(10)).resolves.toEqual([]);
+    // Settled, but not checked against GitHub for longer than the refresh age: taken again.
+    await Row.collection.updateOne(
+      { id: first.id },
+      { $set: { hooksAt: new Date(Date.now() - 7 * 60 * 60 * 1000) } },
+    );
+    await expect(connections.pending(10, 6 * 60 * 60 * 1000)).resolves.toEqual([first.id]);
+    await expect(connections.pending(10)).resolves.toEqual([]);
     const shown = await as('tenant-a', () => connections.hooks([first.id, second.id]));
     expect(shown.get(first.id)).toEqual([
       { target: 'octo/widgets', events: ['check_suite'], status: 'active' },

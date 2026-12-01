@@ -351,7 +351,7 @@ export interface TokenStore {
    */
   settle(id: string, hooks: StoredHook[], revision: number): Promise<boolean>;
   /** Token connections behind what is wanted, or being removed, at most `limit`. */
-  pending(limit: number): Promise<string[]>;
+  pending(limit: number, refreshMs?: number): Promise<string[]>;
   /** What the enabled subscriptions on a connection listen for, where, and whether they watch. */
   wanted(
     connection: Connection,

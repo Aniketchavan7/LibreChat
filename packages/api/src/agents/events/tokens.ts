@@ -217,15 +217,9 @@ export function createTokenUpkeep(deps: TokenUpkeepDeps): TokenUpkeep {
       if (answer === 'ok' || answer === 'unavailable') return answer;
       return answer === 'limited' ? 'unavailable' : 'forbidden';
     },
-    changed(connection) {
-      void deps
-        .bump(connection)
-        .then((bumped) => bumped && deps.nudge())
-        .catch((error: unknown) =>
-          logger.warn('[events] a token connection change was left to the next reconcile pass', {
-            error: error instanceof Error ? error.name : 'unknown',
-          }),
-        );
+    async changed(connection) {
+      // A failure reaches the request: the revision is what the job works from.
+      if (await deps.bump(connection)) deps.nudge();
     },
   };
 }
@@ -247,7 +241,7 @@ export function createTokenStore(deps: {
   return {
     held: (id) => deps.connections.held(id),
     settle: (id, hooks, revision) => deps.connections.settle(id, hooks, revision),
-    pending: (limit) => deps.connections.pending(limit),
+    pending: (limit, refreshMs) => deps.connections.pending(limit, refreshMs),
     wanted: (connection) => deps.subscriptions.listening(connection),
     watched: (connection) => deps.watches.labels(connection),
     ingress: (id) => `${origin}/api/agents/events/in/github/${id}`,
@@ -269,16 +263,13 @@ export interface TokenReconcilerDeps {
   env: Readonly<Record<string, string | undefined>>;
   /** The listed providers, opened with where token connections are kept. */
   providers: Pick<Providers, 'get'>;
-  /** Token connections behind what is wanted, or being removed. */
-  pending: (limit: number) => Promise<string[]>;
+  /** Token connections behind what is wanted, being removed, or not reconciled for `refreshMs`. */
+  pending: (limit: number, refreshMs: number) => Promise<string[]>;
   /** Whether this replica leads; only the leader reconciles. */
   leads: () => Promise<boolean>;
   /** Whether the replicas can coordinate who leads; the topology check when omitted. */
   canArm?: () => boolean;
 }
-
-/** Connections reconciled in one pass at most; the rest wait for the next. */
-const RECONCILE_BATCH = 50;
 
 /**
  * The one job that keeps token connections' webhooks in line with what is wanted: on the leader
@@ -300,10 +291,15 @@ export function createTokenReconciler(deps: TokenReconcilerDeps): {
   let stopped = false;
   let started = false;
   let intervalMs: number = CONNECTION_DEFAULTS.reconcileMs;
+  let batch: number = CONNECTION_DEFAULTS.batch;
+  let refreshMs: number = CONNECTION_DEFAULTS.refreshMs;
 
   async function hooks(): Promise<TokenHooks | null> {
     const config = (await deps.getAppConfig({ baseOnly: true }))?.endpoints?.agents?.events;
-    intervalMs = connectionSettings(config).reconcileMs;
+    const rule = connectionSettings(config);
+    intervalMs = rule.reconcileMs;
+    batch = rule.batch;
+    refreshMs = rule.refreshMs;
     const settings = eventSettings(config, deps.env);
     return settings == null ? null : (deps.providers.get('github', settings)?.tokens ?? null);
   }
@@ -313,7 +309,7 @@ export function createTokenReconciler(deps: TokenReconcilerDeps): {
     const found = await hooks();
     if (found == null) return { reconciled: 0, failed: 0, end: 'off' as const };
     const done = { reconciled: 0, failed: 0, end: 'done' as const };
-    for (const id of await deps.pending(RECONCILE_BATCH)) {
+    for (const id of await deps.pending(batch, refreshMs)) {
       if (stopped || !(await deps.leads())) break;
       try {
         if (await found.reconcile(id)) done.reconciled += 1;
@@ -359,9 +355,15 @@ export function createTokenReconciler(deps: TokenReconcilerDeps): {
     timer.unref?.();
   }
 
+  /** Whether the job may run here: started, and on a deployment whose replicas can coordinate. */
+  let armed = false;
+
   return {
     pass,
-    nudge: run,
+    // A wake from a request runs only where the job itself was allowed to start.
+    nudge: () => {
+      if (armed) run();
+    },
     async initialize() {
       if (started || stopped) return;
       started = true;
@@ -373,6 +375,7 @@ export function createTokenReconciler(deps: TokenReconcilerDeps): {
         );
         return;
       }
+      armed = true;
       await hooks().catch(() => null);
       run();
       arm();

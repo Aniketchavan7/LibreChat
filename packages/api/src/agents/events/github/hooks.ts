@@ -203,8 +203,23 @@ export function gitHubTokenHooks(client: TokenClient, store: TokenStore): TokenH
       next.push(await place(held.token, target, events, stored.get(target), spec));
     }
     for (const hook of held.hooks) {
-      if (wanted.has(hook.target) || hook.id == null) continue;
-      const removed = await ask(() => client.remove(held.token, hook.target, hook.id as number));
+      if (wanted.has(hook.target)) continue;
+      // One whose id was never learned, as when GitHub made it but its answer was lost, is found
+      // by its address before it is let go.
+      let found = hook.id;
+      if (found == null) {
+        const listed = await ask(() => client.hooks(held.token, hook.target));
+        if (!listed.ok) {
+          if (listed.error === 'unavailable' || listed.error === 'limited') {
+            next.push({ ...hook, status: 'failed', error: listed.error });
+          }
+          continue;
+        }
+        found = ours(listed.value, undefined, spec.url)?.id;
+        if (found == null) continue;
+      }
+      const target = found;
+      const removed = await ask(() => client.remove(held.token, hook.target, target));
       // Kept to be removed on a later pass when GitHub could not be asked; dropped otherwise,
       // since a token that may not remove it cannot be made to.
       if (!removed.ok && (removed.error === 'unavailable' || removed.error === 'limited')) {
@@ -226,18 +241,27 @@ export function gitHubTokenHooks(client: TokenClient, store: TokenStore): TokenH
    * address, then the connection itself. While GitHub cannot be asked, it is tried again on a
    * later pass: the connection takes no deliveries meanwhile.
    */
+  /**
+   * Leaves a connection for a later pass, behind the others: its webhooks are kept as they are
+   * and its turn moves to the back, so one that keeps failing cannot hold up the rest.
+   */
+  async function retryLater(held: HeldToken): Promise<false> {
+    await store.settle(held.connection.id, held.hooks, -1);
+    return false;
+  }
+
   async function remove(held: HeldToken): Promise<boolean> {
     const url = store.ingress(held.connection.id);
     for (const hook of held.hooks) {
       const listed = await ask(() => client.hooks(held.token, hook.target));
       if (!listed.ok && (listed.error === 'unavailable' || listed.error === 'limited')) {
-        return false;
+        return retryLater(held);
       }
       const found = listed.ok ? ours(listed.value, hook, url) : undefined;
       if (found == null) continue;
       const removed = await ask(() => client.remove(held.token, hook.target, found.id));
       if (!removed.ok && (removed.error === 'unavailable' || removed.error === 'limited')) {
-        return false;
+        return retryLater(held);
       }
     }
     await store.finish(held.connection);

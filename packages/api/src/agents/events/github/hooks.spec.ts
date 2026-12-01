@@ -98,7 +98,16 @@ function store(
     watched: string[];
     removing: boolean;
     finished: boolean;
-  } = { hooks: [], desired: 0, applied: 0, watched: [], removing: false, finished: false };
+    settled: number;
+  } = {
+    hooks: [],
+    desired: 0,
+    applied: 0,
+    watched: [],
+    removing: false,
+    finished: false,
+    settled: 0,
+  };
   const tokens: TokenStore = {
     held: async (id) =>
       id === ID && !saved.finished
@@ -111,6 +120,7 @@ function store(
           }
         : null,
     settle: async (_id, hooks, revision) => {
+      saved.settled += 1;
       saved.hooks = hooks;
       if (revision !== saved.desired) return false;
       saved.applied = revision;
@@ -193,6 +203,20 @@ describe('reconciling a token connection webhooks', () => {
     );
   });
 
+  it('finds a webhook whose id was never learned by its address before letting it go', async () => {
+    const github = fakeGitHub();
+    const subs = [{ events: ['github.check_suite.completed'], repositories: ['octo/widgets'] }];
+    const { tokens, saved } = store(subs);
+    await open(github, tokens).reconcile(ID);
+    // GitHub made it, but the answer was lost: stored without an id, as a failure.
+    saved.hooks = [
+      { target: 'octo/widgets', events: ['check_suite'], status: 'failed', error: 'unavailable' },
+    ];
+    subs[0].repositories = ['octo/gears'];
+    await open(github, tokens).reconcile(ID);
+    expect(github.hooks.get('octo/widgets')).toEqual([]);
+  });
+
   it('points an existing webhook at the address the deployment has now', async () => {
     const github = fakeGitHub();
     const subs = [{ events: ['github.check_suite.completed'], repositories: ['octo/widgets'] }];
@@ -264,8 +288,11 @@ describe('reconciling a token connection webhooks', () => {
     // The stored id was lost: the webhook is still found by its address.
     saved.hooks = saved.hooks.map(({ id: _id, ...hook }) => hook);
     saved.removing = true;
+    const before = saved.settled;
     await expect(open(fakeGitHub({ down: true }), tokens).reconcile(ID)).resolves.toBe(false);
     expect(saved.finished).toBe(false);
+    // Its turn moves to the back, so a removal that keeps failing cannot hold up the others.
+    expect(saved.settled).toBe(before + 1);
     await expect(tokens.pending(10)).resolves.toEqual([ID]);
     await expect(open(github, tokens).reconcile(ID)).resolves.toBe(true);
     expect(github.hooks.get('octo/widgets')).toEqual([]);

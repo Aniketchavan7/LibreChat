@@ -2693,6 +2693,13 @@ export const agentsEndpointSchema = baseEndpointSchema
                *  with their subscriptions when no change wakes it sooner, and finishes removing
                *  withdrawn ones. Default 60. */
               reconcileSeconds: z.number().int().min(10).max(3600).optional(),
+              /** Most token connections one reconcile pass takes; the rest wait for the next.
+               *  Default 50. */
+              reconcileBatch: z.number().int().min(1).max(1000).optional(),
+              /** How long, in minutes, a token connection whose webhooks are in line goes before
+               *  it is checked against GitHub again, which repairs a webhook deleted or changed
+               *  there. Default 360. */
+              refreshMinutes: z.number().int().min(10).max(10_080).optional(),
             })
             .optional(),
         })

@@ -136,8 +136,12 @@ export interface TokenUpkeep {
     connection: Connection,
     filters: Subscription['filters'] | null | undefined,
   ) => Promise<'ok' | 'repositories' | 'forbidden' | 'unavailable'>;
-  /** Brings a connection's webhooks in line with its subscriptions now, without waiting. */
-  changed: (connection: string) => void;
+  /**
+   * Records that a connection's webhooks must be brought in line again, and wakes the job that
+   * does it. Awaited: a save whose change could not be recorded fails rather than reporting
+   * success with webhooks left stale.
+   */
+  changed: (connection: string) => Promise<void>;
 }
 
 export interface SubscriptionHandlers {
@@ -464,7 +468,7 @@ export function createSubscriptionHandlers(deps: SubscriptionHandlersDeps): Subs
         actors,
         ...(group != null && { group }),
       });
-      if (target.kind === 'github_token') deps.tokens?.changed(target.id);
+      if (target.kind === 'github_token') await deps.tokens?.changed(target.id);
       res.status(201).json(subscription);
     }),
 
@@ -505,7 +509,7 @@ export function createSubscriptionHandlers(deps: SubscriptionHandlersDeps): Subs
         throw new Refusal(
           written.error.code === 'conflict' ? 'subscription_conflict' : 'subscription_not_found',
         );
-      deps.tokens?.changed(current.connection);
+      await deps.tokens?.changed(current.connection);
       res.json(written.value);
     }),
 
@@ -522,7 +526,7 @@ export function createSubscriptionHandlers(deps: SubscriptionHandlersDeps): Subs
             getSafeErrorMetadata(error),
           ),
         );
-      deps.tokens?.changed(current.connection);
+      await deps.tokens?.changed(current.connection);
       res.status(204).end();
     }),
 

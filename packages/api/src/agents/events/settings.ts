@@ -61,15 +61,34 @@ export function allowsKind(
   return (config?.connections?.kinds ?? DEFAULT_CONNECTION_KINDS).includes(kind);
 }
 
-/** How often the leader reconciles token connections when nothing wakes it: one minute. */
-export const CONNECTION_DEFAULTS = { reconcileMs: 60_000 } as const;
+/**
+ * The token connection reconcile job's defaults: a pass a minute, at most 50 connections a pass,
+ * and every connection checked again against GitHub every six hours whatever changed.
+ */
+export const CONNECTION_DEFAULTS: Readonly<{
+  reconcileMs: number;
+  batch: number;
+  refreshMs: number;
+}> = {
+  reconcileMs: 60_000,
+  batch: 50,
+  refreshMs: 6 * 60 * 60 * 1000,
+};
 
 /** `endpoints.agents.events.connections` as the reconcile job reads it, defaults applied. */
 export function connectionSettings(config: Partial<EventConfig> | null | undefined): {
   reconcileMs: number;
+  batch: number;
+  refreshMs: number;
 } {
-  const seconds = config?.connections?.reconcileSeconds;
-  return { reconcileMs: seconds == null ? CONNECTION_DEFAULTS.reconcileMs : seconds * 1000 };
+  const set = config?.connections;
+  return {
+    reconcileMs:
+      set?.reconcileSeconds == null ? CONNECTION_DEFAULTS.reconcileMs : set.reconcileSeconds * 1000,
+    batch: set?.reconcileBatch ?? CONNECTION_DEFAULTS.batch,
+    refreshMs:
+      set?.refreshMinutes == null ? CONNECTION_DEFAULTS.refreshMs : set.refreshMinutes * 60_000,
+  };
 }
 
 export function eventSettings(
