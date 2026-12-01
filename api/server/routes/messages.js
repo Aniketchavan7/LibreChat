@@ -16,9 +16,7 @@ const {
   traceIdForMessage,
   mergeQuotedTextForCount,
   requireFeedbackEnabled,
-  CHILD_THREAD_READ_ONLY_ERROR,
-  isSubagentThreadWriteBlocked,
-  getRetiredConversationRefusal,
+  createConversationWriteGuard,
   createContentFilter,
   extractFeedbackContent,
   extractStoredMessageContent,
@@ -100,40 +98,10 @@ router.post(
   }),
 );
 
-async function rejectConversationWrite(
-  req,
-  res,
-  conversationId,
-  reason = { error: CHILD_THREAD_READ_ONLY_ERROR },
-) {
-  const blocked = await isSubagentThreadWriteBlocked(
-    {
-      getConvo: async (...args) => {
-        const conversation = await db.getConvo(...args);
-        req.resolvedConversation = conversation;
-        return conversation;
-      },
-      store: subagentThreadTaskStore,
-    },
-    {
-      userId: req.user.id,
-      conversationId,
-      ...(typeof req.user.tenantId === 'string' && req.user.tenantId !== ''
-        ? { tenantId: req.user.tenantId }
-        : {}),
-    },
-  );
-  const refusal = getRetiredConversationRefusal(req.resolvedConversation);
-  if (refusal) {
-    res.status(409).json(refusal);
-    return true;
-  }
-  if (!blocked) {
-    return false;
-  }
-  res.status(409).json(reason);
-  return true;
-}
+const rejectConversationWrite = createConversationWriteGuard({
+  getConvo: db.getConvo,
+  store: subagentThreadTaskStore,
+});
 
 router.get('/', async (req, res) => {
   try {

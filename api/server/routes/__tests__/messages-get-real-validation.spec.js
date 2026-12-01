@@ -43,9 +43,7 @@ jest.mock('@librechat/api', () => ({
     getJob: jest.fn(),
   },
   isPendingActionStale: jest.fn(() => false),
-  CHILD_THREAD_READ_ONLY_ERROR: 'Child thread is view-only.',
-  isSubagentThreadWriteBlocked: jest.fn().mockResolvedValue(false),
-  getRetiredConversationRefusal: jest.fn().mockReturnValue(null),
+  createConversationWriteGuard: () => jest.fn().mockResolvedValue(false),
   requireFeedbackEnabled: (req, res, next) => next(),
 }));
 

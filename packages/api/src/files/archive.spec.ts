@@ -3,7 +3,7 @@ import { getStorage } from 'firebase/storage';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { FileContext, FileSources, cloudfrontConfigSchema } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
-import { createArchiveFileHandlers } from './archive';
+import { getArchiveFileKeys, createArchiveFileHandlers } from './archive';
 import { parseS3Key } from '~/storage/s3/crud';
 
 const config = {
@@ -103,6 +103,65 @@ it('reads only the owner’s active archive credentials', async () => {
     activeOnly: true,
   });
   expect(deps.createClient).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'user-key' }));
+});
+
+it('describes archive credential slots without exposing the configured URLs', () => {
+  const env = {
+    ASSISTANTS_API_KEY: 'user_provided',
+    AZURE_ASSISTANTS_API_KEY: 'user_provided',
+    AZURE_ASSISTANTS_BASE_URL: 'https://archive.example.test/openai',
+  };
+  expect(getArchiveFileKeys(env)).toEqual([
+    { name: 'assistants', userProvideURL: false },
+    { name: 'azureAssistants', userProvideURL: false },
+  ]);
+  expect(getArchiveFileKeys({ ...env, AZURE_ASSISTANTS_BASE_URL: 'user_provided' })).toEqual([
+    { name: 'assistants', userProvideURL: false },
+    { name: 'azureAssistants', userProvideURL: true },
+  ]);
+  expect(getArchiveFileKeys({ AZURE_ASSISTANTS_API_KEY: 'user_provided' })).toBeUndefined();
+  expect(getArchiveFileKeys({ ASSISTANTS_API_KEY: 'server-key' })).toBeUndefined();
+});
+
+it.each([
+  {
+    name: 'assistants',
+    env: { ASSISTANTS_API_KEY: 'user_provided' },
+    file: primary,
+    baseURL: 'https://api.openai.com/v1',
+  },
+  {
+    name: 'azureAssistants',
+    env: {
+      AZURE_ASSISTANTS_API_KEY: 'user_provided',
+      AZURE_ASSISTANTS_BASE_URL: 'https://archive.example.test/openai',
+    },
+    file: {
+      ...primary,
+      source: FileSources.azure,
+      filepath: 'https://archive.example.test/openai/files/file-archive',
+    },
+    baseURL: 'https://archive.example.test/openai',
+  },
+])('retries reads and deletes with the renewed $name key', async ({ name, env, file, baseURL }) => {
+  const { getOpenAIFileStream, deleteOpenAIFile, deps, files, stream } = setup(env);
+  deps.getUserKeyValues.mockRejectedValueOnce(new Error('Expired key'));
+  await expect(getOpenAIFileStream(req, file)).rejects.toThrow(
+    'Archived file storage is unavailable',
+  );
+  expect(deps.createClient).not.toHaveBeenCalled();
+
+  deps.getUserKeyValues.mockResolvedValue({ apiKey: 'renewed-key' });
+  await expect(getOpenAIFileStream(req, file)).resolves.toBe(stream);
+  await expect(deleteOpenAIFile(req, file)).resolves.toBeUndefined();
+  expect(deps.getUserKeyValues.mock.calls).toEqual(
+    Array.from({ length: 3 }, () => [{ name, userId: 'owner', activeOnly: true }]),
+  );
+  expect(deps.createClient.mock.calls).toEqual([
+    [{ apiKey: 'renewed-key', baseURL }],
+    [{ apiKey: 'renewed-key', baseURL }],
+  ]);
+  expect(files.delete).toHaveBeenCalledWith(file.file_id);
 });
 
 it('does not follow a mismatched Files URL or fall back to ordinary chat credentials', async () => {

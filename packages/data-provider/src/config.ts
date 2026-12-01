@@ -4306,7 +4306,14 @@ export function supportsConversationTitleOwnership(config?: {
   );
 }
 
+/** A credential slot used only by the archived Files adapter, never by generation. */
+export type ArchiveFileKey = {
+  name: 'assistants' | 'azureAssistants';
+  userProvideURL: boolean;
+};
+
 export type TStartupConfig = {
+  archiveFileKeys?: ArchiveFileKey[];
   conversationTitleOwnershipVersion?: typeof CONVERSATION_TITLE_OWNERSHIP_VERSION;
   appTitle: string;
   socialLogins?: string[];

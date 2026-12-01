@@ -66,6 +66,20 @@ describe('buildEndpointOption - defaultParamsEndpoint parsing', () => {
     jest.clearAllMocks();
   });
 
+  it.each([{ endpoint: 'assistants' }, { endpointType: ' AzureAssistants ' }])(
+    'rejects a retired generation endpoint before loading provider config: %j',
+    async (body) => {
+      const res = createRes();
+      const next = jest.fn();
+      await buildEndpointOption(createReq(body), res, next);
+      expect(res.status).toHaveBeenCalledWith(410);
+      expect(res.json).toHaveBeenCalledWith({ message: 'This chat endpoint has been retired' });
+      expect(mockGetEndpointsConfig).not.toHaveBeenCalled();
+      expect(mockAgentBuildOptions).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+    },
+  );
+
   it('should pass defaultParamsEndpoint to parseCompactConvo and preserve maxOutputTokens', async () => {
     mockGetEndpointsConfig.mockResolvedValue({
       AnthropicClaude: {

@@ -2,16 +2,13 @@ const {
   handleError,
   applyModelSpecPreset,
   restoreAgentTriggerModelSpec,
+  withRetiredEndpointGuard,
   resolveModelSpecForEndpoint,
   getReasoningCapabilities,
   applyRequestReasoningOverride,
 } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
-const {
-  isRetiredEndpoint,
-  parseCompactConvo,
-  getDefaultParamsEndpoint,
-} = require('librechat-data-provider');
+const { parseCompactConvo, getDefaultParamsEndpoint } = require('librechat-data-provider');
 const { getEndpointsConfig } = require('~/server/services/Config');
 const agents = require('~/server/services/Endpoints/agents');
 const { getBranchLinks } = require('~/models');
@@ -19,12 +16,6 @@ const { getBranchLinks } = require('~/models');
 async function buildEndpointOption(req, res, next) {
   restoreAgentTriggerModelSpec(req);
   const { endpoint, endpointType } = req.body;
-  if (
-    (typeof endpoint === 'string' && isRetiredEndpoint(endpoint)) ||
-    (typeof endpointType === 'string' && isRetiredEndpoint(endpointType))
-  ) {
-    return res.status(410).json({ message: 'This chat endpoint has been retired' });
-  }
   let endpointsConfig;
   try {
     endpointsConfig = await getEndpointsConfig(req);
@@ -153,4 +144,4 @@ async function buildEndpointOption(req, res, next) {
   }
 }
 
-module.exports = buildEndpointOption;
+module.exports = withRetiredEndpointGuard(buildEndpointOption);

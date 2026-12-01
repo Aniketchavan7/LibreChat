@@ -237,6 +237,35 @@ export async function isSubagentThreadWriteBlocked(
   return (await resolveSubagentThreadWrite(deps, target)).blocked;
 }
 
+type ConversationWriteRequest = {
+  user: { id: string; tenantId?: string };
+  resolvedConversation?: Partial<IConversation> | null;
+};
+
+/** Reuses the ownership read for downstream message writes and their retention policy. */
+export function createConversationWriteGuard(
+  deps: SubagentThreadWriteGuardDeps,
+): (
+  req: ConversationWriteRequest,
+  res: Response,
+  conversationId: string,
+  reason?: { error: string; code?: string },
+) => Promise<boolean> {
+  return async (req, res, conversationId, reason = { error: CHILD_THREAD_READ_ONLY_ERROR }) => {
+    const { id: userId, tenantId } = req.user;
+    const { blocked, conversation } = await resolveSubagentThreadWrite(deps, {
+      userId,
+      conversationId,
+      ...(typeof tenantId === 'string' && tenantId !== '' ? { tenantId } : {}),
+    });
+    if (conversation !== undefined) req.resolvedConversation = conversation;
+    const refusal = getRetiredConversationRefusal(conversation) ?? (blocked ? reason : null);
+    if (!refusal) return false;
+    res.status(409).json(refusal);
+    return true;
+  };
+}
+
 /** Rejects model-bound turns for durable or provisionally-created child threads. */
 export function createSubagentThreadTurnGuard(deps: SubagentThreadWriteGuardDeps): RequestHandler {
   return async (request: Request, res: Response, next: NextFunction): Promise<void> => {

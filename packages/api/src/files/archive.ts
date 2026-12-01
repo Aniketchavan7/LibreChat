@@ -3,6 +3,7 @@ import { ref } from 'firebase/storage';
 import { Readable } from 'node:stream';
 import { FileContext, FileSources, isUUID, mapModelToAzureConfig } from 'librechat-data-provider';
 import type { AppConfig, IUser } from '@librechat/data-schemas';
+import type { ArchiveFileKey } from 'librechat-data-provider';
 import type { ContainerClient } from '@azure/storage-blob';
 import type { FirebaseStorage } from 'firebase/storage';
 import type { FileStorageDeletionObserver } from './dispatch';
@@ -292,6 +293,25 @@ function matchesStoredFile(
   }
 }
 
+function archiveCredentials(env: NodeJS.ProcessEnv, azure: boolean) {
+  const name: ArchiveFileKey['name'] = azure ? 'azureAssistants' : 'assistants';
+  const apiKey = azure ? env.AZURE_ASSISTANTS_API_KEY : env.ASSISTANTS_API_KEY;
+  const baseURL = azure ? env.AZURE_ASSISTANTS_BASE_URL : env.ASSISTANTS_BASE_URL;
+  return { name, apiKey, baseURL };
+}
+
+/** Expose only the credential slots needed by the signed-in settings dialog. */
+export function getArchiveFileKeys(env: NodeJS.ProcessEnv): ArchiveFileKey[] | undefined {
+  const keys: ArchiveFileKey[] = [];
+  for (const azure of [false, true]) {
+    const { name, apiKey, baseURL } = archiveCredentials(env, azure);
+    if (isUserProvided(apiKey) && (!azure || baseURL)) {
+      keys.push({ name, userProvideURL: isUserProvided(baseURL) });
+    }
+  }
+  return keys.length ? keys : undefined;
+}
+
 async function resolveArchivedFileConnection(
   req: Request,
   file: ArchivedFile,
@@ -334,18 +354,20 @@ async function resolveArchivedFileConnection(
     }
   }
 
-  const { env } = deps;
   // Older provider files may belong to a different project or proxy than ordinary chat.
-  let apiKey = azure ? env.AZURE_ASSISTANTS_API_KEY : env.ASSISTANTS_API_KEY;
-  let baseURL = azure ? env.AZURE_ASSISTANTS_BASE_URL : env.ASSISTANTS_BASE_URL;
+  const credentials = archiveCredentials(deps.env, azure);
+  let { apiKey, baseURL } = credentials;
   const userProvidesKey = isUserProvided(apiKey);
   const userProvidesURL = isUserProvided(baseURL);
   if (userProvidesURL && !userProvidesKey) {
     throw new ArchivedFileUnavailableError();
   }
   if (userProvidesKey) {
-    const name = azure ? 'azureAssistants' : 'assistants';
-    const values = await deps.getUserKeyValues({ userId, name, activeOnly: true });
+    const values = await deps.getUserKeyValues({
+      userId,
+      name: credentials.name,
+      activeOnly: true,
+    });
     apiKey = values.apiKey;
     if (userProvidesURL) baseURL = values.baseURL;
   }

@@ -29,9 +29,8 @@ jest.mock('@librechat/api', () => ({
   countTokens: jest.fn().mockResolvedValue(10),
   sendFeedbackScore: jest.fn().mockResolvedValue(undefined),
   traceIdForMessage: jest.fn((messageId) => `trace-${messageId}`),
-  CHILD_THREAD_READ_ONLY_ERROR: 'Child thread is view-only.',
-  isSubagentThreadWriteBlocked: jest.requireActual('@librechat/api').isSubagentThreadWriteBlocked,
-  getRetiredConversationRefusal: jest.requireActual('@librechat/api').getRetiredConversationRefusal,
+  createConversationWriteGuard: jest.requireActual('../../../../packages/api/src/agents/guard')
+    .createConversationWriteGuard,
   requireFeedbackEnabled: (req, res, next) => next(),
 }));
 

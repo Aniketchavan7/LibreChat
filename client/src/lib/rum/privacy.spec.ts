@@ -319,6 +319,7 @@ it.each([
   '/api/user/delete',
   '/api/user/plugins',
   '/api/keys',
+  '/librechat/api/keys',
   '/api/api-keys',
   '/api/mcp/oauth/tokens/flow-123',
   '/api/mcp/server-123/oauth/bind',
