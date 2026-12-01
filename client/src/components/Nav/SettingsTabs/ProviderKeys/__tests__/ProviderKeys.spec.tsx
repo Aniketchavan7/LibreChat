@@ -1,5 +1,5 @@
+import axios from 'axios';
 import userEvent from '@testing-library/user-event';
-import { dataService } from 'librechat-data-provider';
 import type { ArchiveFileKey } from 'librechat-data-provider';
 import { fireEvent, render, screen, waitFor, within } from 'test/layout-test-utils';
 import ProviderKeys from '../ProviderKeys';
@@ -44,20 +44,18 @@ describe('ProviderKeys', () => {
 
   it('renews an archive key without a generation endpoint and waits for the save', async () => {
     mockArchiveFileKeys = [{ name: 'azureAssistants', userProvideURL: true }];
-    const keyStatus = jest
-      .spyOn(dataService, 'userKeyQuery')
-      .mockResolvedValue({ expiresAt: null });
+    const keyStatus = jest.spyOn(axios, 'get').mockResolvedValue({ data: { expiresAt: null } });
     const save = jest
-      .spyOn(dataService, 'updateUserKey')
+      .spyOn(axios, 'put')
       .mockRejectedValueOnce(new Error('fixture save failed'))
-      .mockResolvedValue({} as Awaited<ReturnType<typeof dataService.updateUserKey>>);
+      .mockResolvedValue({ data: undefined });
     const user = userEvent.setup();
     render(<ProviderKeys />);
 
     await user.click(screen.getByRole('button', { name: 'Provider API keys' }));
     expect(screen.getByText('Azure OpenAI archived files')).toBeVisible();
     expect(await screen.findByText('No key set')).toBeVisible();
-    expect(keyStatus).toHaveBeenCalledWith('azureAssistants');
+    expect(keyStatus.mock.calls.map(([url]) => url)).toContain('/api/keys?name=azureAssistants');
     const button = screen.getByRole('button', { name: /set.*key/i });
     await user.click(button);
     const dialog = screen.getByRole('dialog', { name: /Azure OpenAI archived files/ });
@@ -74,7 +72,9 @@ describe('ProviderKeys', () => {
       ),
     );
     expect(dialog).toBeVisible();
-    expect(save).toHaveBeenCalledWith({
+    const [route, body] = save.mock.calls[0];
+    expect(route).toBe('/api/keys');
+    expect(JSON.parse(String(body))).toEqual({
       name: 'azureAssistants',
       value: JSON.stringify({ apiKey: 'fixture-key', baseURL: 'https://archive.test/openai' }),
       expiresAt: expect.any(String),
