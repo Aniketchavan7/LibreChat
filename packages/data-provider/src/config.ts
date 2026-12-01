@@ -2489,6 +2489,47 @@ export const agentsEndpointSchema = baseEndpointSchema
               accessTtlSeconds: z.number().int().min(0).max(3600).optional(),
             })
             .optional(),
+          /** The Linear OAuth application the operator registered for events: one application
+           *  and one webhook signing secret for the deployment. Linear posts to
+           *  `/api/agents/events/in/linear`. */
+          linear: z
+            .object({
+              /** Environment variable references, never the values. `webhookSecret` is the
+               *  signing secret on the application's page; deliveries are checked with it. */
+              webhookSecret: agentEventReferenceSchema,
+              /** The application's client ID and client secret, as environment variable
+               *  references. Connecting a workspace needs both; deliveries do not. */
+              clientId: agentEventReferenceSchema.optional(),
+              clientSecret: agentEventReferenceSchema.optional(),
+              /** How far the time Linear signed into a delivery may be from this server's
+               *  clock, either way, in seconds. Linear recommends a minute; a longer tolerance
+               *  lets a captured delivery be posted again for longer. Default 60. */
+              toleranceSeconds: z.number().int().min(5).max(21_600).optional(),
+              /** Longest one request to Linear may take, in seconds. Default 10. */
+              requestTimeoutSeconds: z.number().int().min(1).max(60).optional(),
+              /** Most workspaces a pause Linear asked for (a rate limit) is remembered for at
+               *  once; past it the oldest is forgotten, which costs one refused request if that
+               *  workspace is still limited. Default 10,000. */
+              pausedWorkspaces: z.number().int().min(100).max(1_000_000).optional(),
+              /** How long Linear's answer that someone is or is not a full member of a
+               *  workspace is reused before it is asked again, in seconds; 0 asks for every
+               *  event. A member made a guest meanwhile can still start runs until it lapses. A
+               *  failed question is never reused. Default 300. */
+              accessTtlSeconds: z.number().int().min(0).max(3600).optional(),
+            })
+            .optional(),
+          /** Keeps the tokens of installs that act as an app current, such as a Linear
+           *  workspace's, whose access token lapses after a day. Runs on one replica at a time.
+           *  `intervalMinutes` is how long passes are apart; a token is renewed on one of the
+           *  last four passes before it lapses. Default 15. `maxPerPass` is the most installs
+           *  of one provider a pass renews, soonest to lapse first; the rest wait for the next
+           *  pass. Default 50. */
+          renew: z
+            .object({
+              intervalMinutes: z.number().int().min(5).max(180).optional(),
+              maxPerPass: z.number().int().min(1).max(1000).optional(),
+            })
+            .optional(),
           /** Asks GitHub to send again the deliveries the webhook failed to take, since GitHub
            *  never retries one on its own. Runs only while events are on and `github` is
            *  configured, on one replica at a time. A redelivery arrives at the webhook signed,
@@ -2508,6 +2549,21 @@ export const agentsEndpointSchema = baseEndpointSchema
               /** Most times one event is asked for again; each failed redelivery doubles the
                *  wait before the next. Default 3. */
               maxAttempts: z.number().int().min(1).max(10).optional(),
+            })
+            .optional(),
+          /** Generic sources that sign their deliveries the Standard Webhooks way. A source is a
+           *  connection with its own address and secret, so nothing here holds a credential. */
+          webhook: z
+            .object({
+              /** Seconds a delivery's signed time may be behind or ahead of the server's clock;
+               *  one outside it is refused, which bounds how long a captured delivery can be
+               *  replayed. Default 300. */
+              toleranceSeconds: z.number().int().min(1).max(3600).optional(),
+              /** Largest body a source's delivery may have, in bytes; `maxBodyBytes` above
+               *  still bounds every provider. Default 262144 (256 KiB). */
+              maxBodyBytes: z.number().int().min(1024).max(26_214_400).optional(),
+              /** Most webhook sources one tenant may have. Default 50. */
+              maxSources: z.number().int().min(0).max(1000).optional(),
             })
             .optional(),
           /** How long a subscription's check that an MCP server is ready is reused for the same
@@ -3197,6 +3253,8 @@ export const outboundTimeoutsSchema = z.object({
   actionsMs: outboundTimeoutMs,
   /** The OpenAI moderation check that runs before a chat turn. */
   moderationMs: outboundTimeoutMs,
+  /** Generating an Agent conversation title, which runs on its own after the reply. */
+  titleMs: outboundTimeoutMs,
   /** Reading a stored image, by URL or from blob storage, to encode it for a provider. */
   imageFetchMs: outboundTimeoutMs,
   /** Reading a stored document, audio or video file from storage to encode it for a provider. */
@@ -3769,6 +3827,7 @@ export const interfaceSchema = z
           share: z.boolean().optional(),
           public: z.boolean().optional(),
           snapshotFiles: z.boolean().optional(),
+          qrCode: z.boolean().optional(),
         }),
       ])
       .optional(),
@@ -3996,6 +4055,7 @@ export const interfaceSchema = z
       share: true,
       public: true,
       snapshotFiles: true,
+      qrCode: true,
     },
     replyNotifications: {
       tabBadge: true,
@@ -4258,6 +4318,9 @@ export type TStartupConfig = {
    *  "Sync prompts" action in the connection tab; absent (falsy) for an older server. */
   langfusePromptManageAccess?: boolean;
   insightsEnabled?: boolean;
+  /** `endpoints.agents.events.enabled`; signed in only. Without it the client never asks who
+   *  may set events up. */
+  agentEventsEnabled?: boolean;
   /** Whether pull requests are active (on unless turned off, with a token and a repository scope);
    *  the header does not ask for a pull request without it. */
   pullRequestsEnabled?: boolean;
@@ -4322,6 +4385,7 @@ export type TStartupConfig = {
   passwordResetEnabled: boolean;
   twoFactorAuthenticationRequired?: boolean;
   emailEnabled: boolean;
+  allowNameChange?: boolean;
   allowEmailChange: boolean;
   showBirthdayIcon: boolean;
   helpAndFaqURL: string;
@@ -5092,6 +5156,15 @@ export const defaultTwoFactorLifetimes = {
 
 const tokenLifetimeSeconds = z.number().int().positive().safe();
 
+export const nameChangeEnabled = (settings?: { enabled?: boolean }) => settings?.enabled ?? true;
+
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[\p{L}\p{M}\p{N}\p{Zs}.'’ʼ-]+$/u);
+
 const endpointsSchema = z
   .object({
     allowedAddresses: allowedAddressesSchema,
@@ -5401,6 +5474,7 @@ export const configSchema = z.object({
       openidDiscovery: partialWithoutDefaults(openIdDiscoverySchema).optional(),
     })
     .default({ socialLogins: defaultSocialLogins }),
+  nameChange: z.object({ enabled: z.boolean().optional() }).optional(),
   /** Changing the registered email address. An unset field falls back to its env var, then the
    *  documented default, so an existing deployment keeps the behavior it has today. */
   emailChange: z
@@ -5849,6 +5923,11 @@ export enum CacheKeys {
    */
   AGENT_LINKED_INSTRUCTIONS = 'AGENT_LINKED_INSTRUCTIONS',
   /**
+   * Key for the author order of a marketplace walk: the agents a viewer's scope lists, in author
+   * order, held for the length of one walk so later pages need not resolve every owner again.
+   */
+  AGENT_AUTHOR_ORDER = 'AGENT_AUTHOR_ORDER',
+  /**
    * Key for per-conversation stateful code sandbox prewarm/warm state.
    */
   SANDBOX_PREWARM = 'SANDBOX_PREWARM',
@@ -5856,6 +5935,10 @@ export enum CacheKeys {
    * Key for the title generation cache.
    */
   GEN_TITLE = 'GEN_TITLE',
+  /**
+   * Key for the attempt that owns each conversation's pending title.
+   */
+  TITLE_TASKS = 'TITLE_TASKS',
   /**
    * Key for the tools cache.
    */
@@ -6161,9 +6244,23 @@ export enum ErrorTypes {
    */
   OUTPUT_BUDGET_EXHAUSTED = 'output_budget_exhausted',
   /**
+   * Model stopped without writing any answer text because it could not form a valid tool call
+   * (Gemini's `MALFORMED_FUNCTION_CALL` and related finish reasons)
+   */
+  MODEL_TOOL_CALL_FAILED = 'model_tool_call_failed',
+  /**
+   * Model stopped for an unusual reason without writing any answer text
+   */
+  MODEL_NO_ANSWER = 'model_no_answer',
+  /**
    * SSE stream 404 — job completed, expired, or was deleted before the subscriber connected
    */
   STREAM_EXPIRED = 'stream_expired',
+  /**
+   * An event subscription's run was not started or not continued: the subscription was off or
+   * changed, lost what it needs, or the run had already ended
+   */
+  SUBSCRIPTION_RUN_REFUSED = 'subscription_run_refused',
   /**
    * Provider does not serve the requested model
    */

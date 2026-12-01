@@ -469,6 +469,7 @@ interface:
   #   create: false
   #   share: true
   #   public: true # Allows users to toggle "share with everyone" for their links. Whether anonymous access is permitted is controlled by ALLOW_SHARED_LINKS_PUBLIC.
+  #   qrCode: false # Controls QR-code rendering and actions for conversation share links (default: true)
   #   snapshotFiles: true # Snapshot files referenced by a shared chat so viewers can preview/download them via the link. Enabled by default; the SHARED_LINKS_SNAPSHOT_FILES env var overrides this.
   # mcpServers:
   #   # Poll only while MCP controls are visible, in milliseconds (0 disables polling).
@@ -519,6 +520,12 @@ interface:
 #  options:
 #    language: "auto"    # "auto" or an ISO 639-1 language code (e.g. en)
 #    size: "normal"      # Options: "normal", "compact", "flexible", or "invisible"
+
+# Users can edit their display name in Account settings by default, with any login provider.
+# Set enabled to false to disable editing. Saved names survive later logins and disabling
+# editing. Other names continue syncing from their identity provider.
+# nameChange:
+#   enabled: false
 
 # Example Registration Object Structure (optional)
 # Changing the registered email address from Settings > Account.
@@ -634,6 +641,7 @@ registration:
 #   ocrMs: 300000 # each OCR provider call
 #   actionsMs: 300000 # each action (OpenAPI tool) HTTP call
 #   moderationMs: 10000 # the OpenAI moderation check before a chat turn
+#   titleMs: 180000 # generating an Agent conversation title, which runs on its own after the reply
 #   imageFetchMs: 30000 # reading a stored image, by URL or from blob storage, to encode it for a provider
 #   fileFetchMs: 300000 # reading a stored document, audio or video file to encode it for a provider
 #   toolsMs: 60000 # each call a built-in tool makes to its API (weather, Wolfram, web search)

@@ -9,6 +9,8 @@ const {
 } = require('librechat-data-provider');
 const {
   handleArtifactEdit,
+  handleDeleteMessage,
+  GenerationJobManager,
   countTokens,
   sendFeedbackScore,
   traceIdForMessage,
@@ -98,7 +100,12 @@ router.post(
   }),
 );
 
-async function rejectConversationWrite(req, res, conversationId) {
+async function rejectConversationWrite(
+  req,
+  res,
+  conversationId,
+  reason = { error: CHILD_THREAD_READ_ONLY_ERROR },
+) {
   const blocked = await isSubagentThreadWriteBlocked(
     {
       getConvo: async (...args) => {
@@ -124,7 +131,7 @@ async function rejectConversationWrite(req, res, conversationId) {
   if (!blocked) {
     return false;
   }
-  res.status(409).json({ error: CHILD_THREAD_READ_ONLY_ERROR });
+  res.status(409).json(reason);
   return true;
 }
 
@@ -745,18 +752,14 @@ router.put(
   },
 );
 
-router.delete('/:conversationId/:messageId', validateMessageReq, async (req, res) => {
-  try {
-    const { conversationId, messageId } = req.params;
-    if (await rejectConversationWrite(req, res, conversationId)) {
-      return;
-    }
-    await db.deleteMessages({ messageId, conversationId, user: req.user.id });
-    res.status(204).send();
-  } catch (error) {
-    logger.error('Error deleting message:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
+router.delete('/:conversationId/:messageId', validateMessageReq, (req, res) =>
+  handleDeleteMessage(req, res, {
+    rejectSubagentThreadWrite: rejectConversationWrite,
+    jobs: GenerationJobManager,
+    remove: db.deleteMessage,
+    lease: db,
+    logger,
+  }),
+);
 
 module.exports = router;

@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import type { StreamHost } from '@librechat/chat/react';
 import {
   useActiveJobs,
@@ -7,27 +6,17 @@ import {
   extendActiveJobsGrace,
 } from '~/data-provider';
 import { useParentSubagentIndex } from '~/data-provider/Subagents/parents';
-import { useChatTransport } from '~/Providers/ChatTransportContext';
+import { useSignedInTransport } from '~/Providers/ChatTransportContext';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import { useResumableServices } from '~/hooks/SSE/resumable';
 import { useEventWatches } from '~/data-provider/Events';
-import { useAuthContext } from '~/hooks/AuthContext';
 import useEventServices from '~/hooks/SSE/services';
-
-function useTransport() {
-  const { token, isAuthenticated } = useAuthContext();
-  const transport = useChatTransport();
-  return useMemo(
-    () => (isAuthenticated && token != null ? transport.stream({ token }) : null),
-    [isAuthenticated, token, transport],
-  );
-}
 
 /** The app's services behind the stream bindings: the resumable stream's handlers, cache and
  *  transport, and the signed-in transport other feeds attach through. */
 export const appStreamHost: StreamHost = {
   useResumableServices,
-  useTransport,
+  useTransport: useSignedInTransport,
   /** Observes the receipts `useSteering` fetches, without competing for the fetch. */
   useQueuedTurnReceipts: (conversationId) => useAgentQueuedTurns(conversationId, false),
   useActiveJobs,

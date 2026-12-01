@@ -45,7 +45,7 @@ type ProvisionRun<T> = {
 };
 
 type DeletionRun<T> = {
-  file: StorageIdentity & { updatedAt?: Date | string };
+  file: StorageIdentity & { updatedAt?: Date | string; expiredAt?: Date | string | null };
   userId: string;
   storage: FileDeleteStorage;
   /** Store confirmation for backends whose missing objects do not prove deletion. */
@@ -351,7 +351,12 @@ export function createFileProvisionRecovery(): FileProvisionRecovery {
       }
     }
     const entry: DeletionEntry = {
-      claim: Object.freeze({ ...scope, updatedAt: file.updatedAt, token: randomUUID() }),
+      claim: Object.freeze({
+        ...scope,
+        updatedAt: file.updatedAt,
+        expiredAt: file.expiredAt,
+        token: randomUUID(),
+      }),
       phase: 'acquire',
       active: true,
       retainDeletion: true,

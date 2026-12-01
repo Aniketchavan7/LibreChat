@@ -43,7 +43,7 @@ describe('generated title reply provenance', () => {
     try {
       await addAgentTitle(req, {
         text: 'Automatic title',
-        response: { conversationId },
+        conversationId,
         client: {
           options: { titleConvo: true },
           titleConvo: async () => 'Automatic title',

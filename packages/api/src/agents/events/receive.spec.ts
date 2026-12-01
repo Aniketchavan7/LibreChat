@@ -31,6 +31,7 @@ import {
 import { prepareAgentTriggerDelivery } from '~/agents/triggers/delivery';
 import { createIngressHandler, createReceive } from './receive';
 import { MAX_BODY_BYTES, WINDOW_DEFAULTS } from './settings';
+import { createProviders } from './providers';
 import { itemKey } from './item';
 
 const DB_SETUP_TIMEOUT_MS = 60_000;
@@ -107,11 +108,13 @@ const github: PullRequestFetch = async (input, init) => {
 const settings = (overrides: Partial<EventSettings> = {}): EventSettings => ({
   limits: { excerpt: 2000, fanout: 10 },
   maxBodyBytes: MAX_BODY_BYTES,
+  webhook: null,
   github: {
     app: { id: '12345', key: KEY, host: 'github.com', timeoutMs: 10_000 },
     secret: SECRET,
     accessTtlMs: 300_000,
   },
+  linear: null,
   window: WINDOW_DEFAULTS,
   ...overrides,
 });
@@ -120,7 +123,7 @@ const deps = (overrides: Partial<ReceiveDeps> = {}): ReceiveDeps => ({
   connections,
   match: subscriptions.match,
   enqueue: store,
-  fetch: github,
+  providers: createProviders({ fetch: github, ...(overrides.now && { now: overrides.now }) }),
   ...overrides,
 });
 

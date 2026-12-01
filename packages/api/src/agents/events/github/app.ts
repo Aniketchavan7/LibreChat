@@ -1,8 +1,10 @@
 import { createPrivateKey, createSign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
+import type { Attempt, Attempts, Outage, Refusal, Reply } from '../provider';
 import type { PullRequestFetch } from '~/pulls/shared';
 import { gitHubApiBase, gitHubRateLimit } from '~/pulls/github';
 import { isPathSegment, isRecord } from '~/pulls/shared';
+import { ProviderError } from '../provider';
 import { isId } from '../item';
 
 /** What the operator registered: the GitHub App events are delivered for. Holds a credential. */
@@ -50,7 +52,9 @@ export interface AppDeps {
  *
  * Everything else is an outage and is thrown as a `GitHubError`.
  */
-export type AppFailure = 'credential' | 'missing' | 'forbidden' | 'limited' | 'code';
+export type AppFailure = Refusal;
+
+export type { Attempt, Attempts, Reply } from '../provider';
 
 /**
  * Why GitHub could not be asked at all:
@@ -60,26 +64,22 @@ export type AppFailure = 'credential' | 'missing' | 'forbidden' | 'limited' | 'c
  * - `upstream`: GitHub answered with a server error, a status nothing here expects, or a reply
  *   that does not read; `status` is its HTTP status.
  */
-export type GitHubErrorCode = 'key' | 'network' | 'timeout' | 'upstream';
+export type GitHubErrorCode = Outage;
 
 /**
  * An outage, thrown so the request or job that asked sees it. Its message is the code and
  * nothing else: no token, key, address or reply, and no cause is attached.
  */
-export class GitHubError extends Error {
+export class GitHubError extends ProviderError {
   constructor(
-    readonly code: GitHubErrorCode,
+    code: GitHubErrorCode,
     /** GitHub's HTTP status, for `upstream`. */
-    readonly status?: number,
+    status?: number,
   ) {
-    super(`GitHub app request failed: ${code}`);
+    super(`GitHub app request failed: ${code}`, code, status);
     this.name = 'GitHubError';
   }
 }
-
-export type Reply<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: { code: AppFailure; retryAfterMs?: number } };
 
 /** What GitHub says an account may do in a repository. Safe to cache for a short while. */
 export interface Access {
@@ -109,26 +109,6 @@ export interface Repository {
   name: string;
   /** The repository's page, when it is an https address on the configured host. */
   url?: string;
-}
-
-/** One attempt GitHub made at delivering an event to the app's webhook. */
-export interface Attempt {
-  /** The attempt's own id, by which GitHub is asked to make another. */
-  id: number;
-  /** The event's id, which every attempt at delivering it shares. */
-  guid: string;
-  /** When the attempt was made, in Unix milliseconds. */
-  at: number;
-  /** The HTTP status the webhook answered with; 0 when GitHub reports none. */
-  status: number;
-  /** True for an attempt somebody asked for, false for GitHub's own first one. */
-  again: boolean;
-}
-
-/** One page of attempts and the cursor the next page starts at, `null` after the last. */
-export interface Attempts {
-  items: Attempt[];
-  next: string | null;
 }
 
 export interface App {
