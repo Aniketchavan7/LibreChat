@@ -13,6 +13,7 @@ import type { SchemaWithMeiliMethods } from '~/models/plugins/mongoMeili';
 import type { ISubagentContentChunk } from '~/models/subagentContent';
 import type { CheckpointReservation } from './checkpointPublication';
 import type { AppConfig, IConversation, IMessage } from '~/types';
+import type { PlaygroundHistory } from './playgroundHistory';
 import type { FileReferences } from './fileReferences';
 import { createChatExpirationDate, createTempChatExpirationDate } from '~/utils/tempChatRetention';
 import { activeExpirationFilter, createFallbackRetentionDate } from '~/utils/retention';
@@ -295,7 +296,17 @@ function sanitizeMessageUpdate(update: Record<string, unknown>): Record<string, 
   return Object.fromEntries(
     Object.entries(update).filter(
       ([key, value]) =>
-        value !== undefined && !['_id', 'tenantId', '__v', 'checkpointReservation'].includes(key),
+        value !== undefined &&
+        ![
+          '_id',
+          'tenantId',
+          '__v',
+          'checkpointReservation',
+          'playgroundEdge',
+          'playgroundSequence',
+          'playgroundTurn',
+          'playgroundOrigin',
+        ].includes(key),
     ),
   );
 }
@@ -1118,6 +1129,7 @@ type SteplessToolCallFallback = {
 };
 
 export interface MessageDependencies {
+  readPlaygroundHistory?: PlaygroundHistory['read'];
   /** Private data-schemas port: only canonical turn saves participate in this transaction. */
   saveSession?: ClientSession;
   /** Read from deployment config, never from a message/request or a principal override. */
@@ -1327,6 +1339,10 @@ export function createMessageMethods(
       };
       delete update.artifactRevisions;
       delete update.checkpointReservation;
+      delete update.playgroundEdge;
+      delete update.playgroundSequence;
+      delete update.playgroundTurn;
+      delete update.playgroundOrigin;
       delete update.snapshotOwner;
       delete update.privateText;
       delete update.privacyRevision;
@@ -2795,6 +2811,10 @@ export function createMessageMethods(
     try {
       const { messageId, ...update } = message;
       delete update.checkpointReservation;
+      delete update.playgroundEdge;
+      delete update.playgroundSequence;
+      delete update.playgroundTurn;
+      delete update.playgroundOrigin;
       delete update.snapshotOwner;
       delete update.privateText;
       delete update.privacyRevision;
@@ -4576,7 +4596,12 @@ export function createMessageMethods(
     await fence?.();
     // Serialize durable publications with the tree edit on the same conversation document.
     const claimed = await Conversation.updateOne(
-      { ...scope, $nor: durable, messageDeletionInProgress: { $in: [null, messageId] } },
+      {
+        ...scope,
+        $nor: durable,
+        playgroundPublication: null,
+        messageDeletionInProgress: { $in: [null, messageId] },
+      },
       { $set: { messageDeletionInProgress: messageId }, $inc: { agentEventActorEpoch: 1 } },
       { timestamps: false },
     );
@@ -4968,6 +4993,19 @@ export function createMessageMethods(
       .lean<PrivateTextRead[]>();
   }
 
+  function readHistory<T>(filter: FilterQuery<IMessage>, load: () => Promise<T>): Promise<T> {
+    if (
+      !deps.readPlaygroundHistory ||
+      typeof filter.user !== 'string' ||
+      typeof filter.conversationId !== 'string'
+    )
+      return load();
+    return deps.readPlaygroundHistory(
+      { user: filter.user, conversationId: filter.conversationId },
+      load,
+    );
+  }
+
   return {
     hasPersistedPrivateText,
     getPersistedPrivateTextId,
@@ -4985,14 +5023,16 @@ export function createMessageMethods(
     getSubagentTaskControlReplay,
     claimSubagentTaskResult,
     releaseSubagentTaskResultClaim,
-    getMessages,
+    getMessages: (filter, select, options) =>
+      readHistory(filter, () => getMessages(filter, select, options)),
     getConversationTraceRefs,
     hasSampledTraceMessage,
     getMessagesForSubagentThreadView,
     listSubagentTasksForThreads,
     getMessage,
     getBranchLinks,
-    getMessagesByCursor,
+    getMessagesByCursor: (filter, options) =>
+      readHistory(filter, () => getMessagesByCursor(filter, options)),
     searchMessages,
     deleteMessages,
     deleteMessage,
