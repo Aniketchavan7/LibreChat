@@ -9,11 +9,11 @@ import {
 import type { ClientSession, DeleteResult, FilterQuery, Model, Types, UpdateQuery } from 'mongoose';
 import type { UserSubmittedMessageFieldPath } from 'librechat-data-provider';
 import type { SearchParams } from 'meilisearch';
+import type { PlaygroundHistory, PublicationView, RowWitness } from './playgroundHistory';
 import type { SchemaWithMeiliMethods } from '~/models/plugins/mongoMeili';
 import type { ISubagentContentChunk } from '~/models/subagentContent';
 import type { CheckpointReservation } from './checkpointPublication';
 import type { AppConfig, IConversation, IMessage } from '~/types';
-import type { PlaygroundHistory } from './playgroundHistory';
 import type { FileReferences } from './fileReferences';
 import { createChatExpirationDate, createTempChatExpirationDate } from '~/utils/tempChatRetention';
 import { activeExpirationFilter, createFallbackRetentionDate } from '~/utils/retention';
@@ -562,7 +562,28 @@ const SERVER_AUTHORED_SAMPLED_RESPONSE = {
 
 export { CLIENT_MESSAGE_SELECT } from './messageSelect';
 
+const privateMarkers = ['playgroundEdge', 'playgroundTurn', 'playgroundSequence'] as const;
+
+function markerProjection(select: string | undefined, witness?: RowWitness) {
+  if (!witness) return select;
+  const tokens = (select ?? '').split(/\s+/).filter(Boolean);
+  return [
+    ...tokens.filter(
+      (token) =>
+        !privateMarkers.some((key) => token === key || token === '+' + key || token === '-' + key),
+    ),
+    ...privateMarkers.map((key) => '+' + key),
+  ].join(' ');
+}
+
+function observe(row: Partial<IMessage>, witness: RowWitness) {
+  witness.pending ||= !!(row.playgroundEdge || row.playgroundTurn);
+  witness.sequence = Math.max(witness.sequence, row.playgroundSequence ?? 0);
+  for (const key of privateMarkers) delete row[key];
+}
+
 interface MessageQueryOptions {
+  ownership?: Promise<PublicationView | null>;
   limit?: number;
   sort?: Record<string, 1 | -1> | false;
 }
@@ -990,6 +1011,7 @@ export interface MessageMethods {
   getMessagesByCursor(
     filter: FilterQuery<IMessage>,
     options?: {
+      ownership?: Promise<PublicationView | null>;
       sortField?: string;
       sortOrder?: 1 | -1;
       limit?: number;
@@ -3281,12 +3303,17 @@ export function createMessageMethods(
     filter: FilterQuery<IMessage>,
     select?: string,
     options: MessageQueryOptions = {},
+    witness?: RowWitness,
   ) {
     try {
       const Message = mongoose.models.Message as Model<IMessage>;
       const query = Message.find(filter);
       const history = select === CLIENT_MESSAGE_SELECT;
-      if (select) query.select(history ? select.replace('-summary ', '') : select);
+      const projection = markerProjection(
+        history ? select?.replace('-summary ', '') : select,
+        witness,
+      );
+      if (projection) query.select(projection);
       if (options.sort !== false) {
         query.sort(options.sort ?? { createdAt: 1 });
       }
@@ -3299,6 +3326,7 @@ export function createMessageMethods(
         await query.lean<IMessage[]>(),
         typeof filter.user === 'string' ? filter.user : undefined,
       );
+      if (witness) rows.forEach((row) => observe(row, witness));
       if (history) rows.forEach(redactCheckpoint);
       return rows;
     } catch (err) {
@@ -4502,18 +4530,27 @@ export function createMessageMethods(
    * reads. One small read answers which level a branch last ran at and which rows a later history
    * read can skip; the walks themselves are in memory.
    */
-  async function getBranchLinks({
-    user,
-    conversationId,
-  }: {
-    user: string;
-    conversationId: string;
-  }): Promise<BranchLinkRow[]> {
+  async function getBranchLinks(
+    {
+      user,
+      conversationId,
+    }: {
+      user: string;
+      conversationId: string;
+    },
+    witness?: RowWitness,
+  ): Promise<BranchLinkRow[]> {
     const Message = mongoose.models.Message as Model<IMessage>;
-    return Message.find(
-      { user, conversationId },
-      { _id: 0, messageId: 1, parentMessageId: 1, isCreatedByUser: 1, reasoningOverride: 1 },
-    ).lean<BranchLinkRow[]>();
+    const rows = await Message.find({ user, conversationId })
+      .select(
+        markerProjection(
+          '-_id messageId parentMessageId isCreatedByUser reasoningOverride',
+          witness,
+        )!,
+      )
+      .lean<BranchLinkRow[]>();
+    if (witness) rows.forEach((row) => observe(row, witness));
+    return rows;
   }
 
   /**
@@ -4867,6 +4904,7 @@ export function createMessageMethods(
        */
       maxBytes?: number;
     } = {},
+    witness?: RowWitness,
   ) {
     const Message = mongoose.models.Message as Model<IMessage>;
     const {
@@ -4897,7 +4935,11 @@ export function createMessageMethods(
       : [];
     const omitId = tokens.includes('-_id');
     if (tokens.length > 0) {
-      query.select(tokens.filter((token) => token !== '-_id').join(' '));
+      query.select(
+        markerProjection(tokens.filter((token) => token !== '-_id').join(' '), witness)!,
+      );
+    } else if (witness) {
+      query.select(markerProjection(undefined, witness)!);
     }
     /** `_id` makes the order total, so a page boundary inside a run of equal sort values is stable. */
     const ordered = query.sort({ [sortField]: sortOrder, _id: sortOrder }).limit(limit + 1);
@@ -4905,6 +4947,7 @@ export function createMessageMethods(
     let more = false;
     if (maxBytes == null) {
       messages = await ordered.lean<IMessage[]>();
+      if (witness) messages.forEach((row) => observe(row, witness));
       if (history) messages.forEach(redactCheckpoint);
       if (messages.length > limit) {
         messages.pop();
@@ -4916,6 +4959,7 @@ export function createMessageMethods(
       const rows = ordered.lean<IMessage[]>().cursor();
       try {
         for await (const row of rows) {
+          if (witness) observe(row, witness);
           if (history) redactCheckpoint(row as IMessage);
           const size = mongoose.mongo.BSON.calculateObjectSize(row);
           if (messages.length >= limit || (messages.length > 0 && bytes + size > maxBytes)) {
@@ -5034,7 +5078,11 @@ export function createMessageMethods(
       .lean<PrivateTextRead[]>();
   }
 
-  function readHistory<T>(filter: FilterQuery<IMessage>, load: () => Promise<T>): Promise<T> {
+  function readHistory<T>(
+    filter: FilterQuery<IMessage>,
+    load: (witness?: RowWitness) => Promise<T>,
+    ownership?: Promise<PublicationView | null>,
+  ): Promise<T> {
     if (
       !deps.readPlaygroundHistory ||
       typeof filter.user !== 'string' ||
@@ -5044,6 +5092,7 @@ export function createMessageMethods(
     return deps.readPlaygroundHistory(
       { user: filter.user, conversationId: filter.conversationId },
       load,
+      { ownership },
     );
   }
 
@@ -5065,7 +5114,11 @@ export function createMessageMethods(
     claimSubagentTaskResult,
     releaseSubagentTaskResultClaim,
     getMessages: (filter, select, options) =>
-      readHistory(filter, () => getMessages(filter, select, options)),
+      readHistory(
+        filter,
+        (witness) => getMessages(filter, select, options, witness),
+        options?.ownership,
+      ),
     getConversationTraceRefs,
     hasSampledTraceMessage,
     getMessagesForSubagentThreadView,
@@ -5074,9 +5127,13 @@ export function createMessageMethods(
       deps.readPlaygroundMessage
         ? deps.readPlaygroundMessage(identity, () => getMessage(identity))
         : getMessage(identity),
-    getBranchLinks: (scope) => readHistory(scope, () => getBranchLinks(scope)),
+    getBranchLinks: (scope) => readHistory(scope, (witness) => getBranchLinks(scope, witness)),
     getMessagesByCursor: (filter, options) =>
-      readHistory(filter, () => getMessagesByCursor(filter, options)),
+      readHistory(
+        filter,
+        (witness) => getMessagesByCursor(filter, options, witness),
+        options?.ownership,
+      ),
     searchMessages,
     deleteMessages,
     deleteMessage,
