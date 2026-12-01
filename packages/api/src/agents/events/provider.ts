@@ -4,9 +4,17 @@ import type {
   ConnectionInstall,
   AgentEventType,
   TAgentsEndpoint,
+  Subscription,
   Connection,
 } from 'librechat-data-provider';
-import type { HeldCredentials, InstallState, Connections, Held } from '@librechat/data-schemas';
+import type {
+  HeldCredentials,
+  InstallState,
+  Connections,
+  StoredHook,
+  HeldToken,
+  Held,
+} from '@librechat/data-schemas';
 import type { Entry, Limits, Occurrence, Outcome } from './occurrence';
 import type { PullRequestFetch } from '~/pulls/shared';
 
@@ -330,6 +338,61 @@ export interface Renewal {
   failed: number;
 }
 
+/**
+ * Where connections that are someone's own token keep it, and what their webhooks must deliver.
+ * Every read here is for a trusted caller and in system scope.
+ */
+export interface TokenStore {
+  /** A token connection with its token, secret, webhooks and wanted revision; `null` when gone. */
+  held(id: string): Promise<HeldToken | null>;
+  /**
+   * Saves a token connection's webhooks as a pass left them, and marks `revision` applied when it
+   * is still the one wanted: `false` when a change arrived meanwhile, for the next pass.
+   */
+  settle(id: string, hooks: StoredHook[], revision: number): Promise<boolean>;
+  /** Token connections behind what is wanted, or being removed, at most `limit`. */
+  pending(limit: number): Promise<string[]>;
+  /** What the enabled subscriptions on a connection listen for, where, and whether they watch. */
+  wanted(
+    connection: Connection,
+  ): Promise<Array<Pick<Subscription, 'events' | 'filters' | 'watch'>>>;
+  /**
+   * The labels of the watches on a connection that have not ended, such as `owner/repo#123`:
+   * their repositories keep their webhooks whatever the filters say now.
+   */
+  watched(connection: Connection): Promise<string[]>;
+  /** Where a token connection's webhooks post: its own address at the receiver. */
+  ingress(id: string): string;
+  /** Removes a connection whose webhooks are gone, with its access entries. */
+  finish(connection: Connection): Promise<void>;
+}
+
+/**
+ * What a provider whose connections can be someone's own token offers for them: who a token
+ * belongs to, whether it may manage the webhooks a subscription needs, and bringing one
+ * connection's webhooks in line with its subscriptions now.
+ */
+export interface TokenHooks {
+  /** The account a token belongs to; a refusal when the provider does not accept it. */
+  account(token: string): Promise<Reply<{ id: string; name: string }>>;
+  /**
+   * Where a subscription's filters need webhooks, as `check` takes them: none when they name
+   * nothing a webhook can be made on.
+   */
+  targets(filters: Subscription['filters'] | undefined): string[];
+  /**
+   * Whether the connection's token may manage the webhooks of every target, a repository as
+   * `owner/name` or an organization as `owner`: `ok`, the provider's refusal, or `unavailable`
+   * when it could not be asked.
+   */
+  check(connection: string, targets: readonly string[]): Promise<'ok' | Refusal | 'unavailable'>;
+  /**
+   * Brings one connection's webhooks in line with what is wanted now, or removes a connection
+   * being removed. For the leader's reconcile job only, one connection at a time.
+   */
+  reconcile(connection: string): Promise<boolean>;
+}
+
 /** What a provider's own client is built with. */
 export interface SourceDeps {
   /** The deployment's HTTP client, so proxying and instrumentation are the caller's choice. */
@@ -350,6 +413,11 @@ export interface SourceDeps {
    * deliveries: absent, such a provider admits nothing.
    */
   secrets?: (id: string) => Promise<Held | null>;
+  /**
+   * Where connections that are someone's own token keep it. Absent, such connections admit and
+   * read deliveries but nothing is asked in their name and their webhooks are not kept.
+   */
+  tokens?: TokenStore;
 }
 
 /**
@@ -390,9 +458,10 @@ export interface Source {
    */
   own?(installation: string, occurrence: Occurrence): Promise<boolean>;
   /**
-   * Renews the tokens of the installs whose access lapses before `before`, at most `limit`.
-   * Called by one replica at a time, so a refresh token is spent once. A refusal or an outage
-   * counts as `failed` and is not thrown.
+   * Renews the tokens of the installs whose access lapses before `before`, at most `limit`, and
+   * keeps up what else a connection holds at the provider, such as the webhooks a token
+   * connection's subscriptions need. Called by one replica at a time, so a refresh token is
+   * spent once. A refusal or an outage counts as `failed` and is not thrown.
    */
   renew?(renewing: Renewing): Promise<Renewal>;
   /**
@@ -403,6 +472,11 @@ export interface Source {
   due?(): Promise<Date | null>;
   /** Absent while a connection cannot be made, such as before the app's OAuth client is set. */
   setup?: Setup;
+  /**
+   * Connections that are someone's own token, where the provider has them and the source was
+   * opened with where they are kept.
+   */
+  tokens?: TokenHooks;
 }
 
 /**
@@ -419,6 +493,12 @@ export interface Provider<S = unknown> {
   title: string;
   /** The status an accepted delivery is answered with, where the provider wants one; else 202. */
   accepted?: number;
+  /**
+   * Whether a provider with installs also takes deliveries at one connection's own address, as
+   * GitHub does for a token connection's webhooks. Its source's `admit` decides what an address
+   * names; without this, an addressed delivery to a provider with installs names nothing.
+   */
+  addressed?: boolean;
   /** The provider's events an agent can be subscribed to, by stored id. */
   entries: Readonly<Partial<Record<AgentEventType, Entry>>>;
   /** Its events that report on no one's action, so no actor rule applies to them. */
