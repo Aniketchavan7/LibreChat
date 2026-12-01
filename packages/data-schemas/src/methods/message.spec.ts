@@ -705,7 +705,11 @@ describe('Message Operations', () => {
     { message: { endpoint: 'assistants' } },
   ])('refuses deletion on archived history: %j', async ({ conversation, message }) => {
     const scope = { user: 'owner', conversationId: uuidv4() };
-    await mongoose.models.Conversation.create({ ...scope, ...conversation });
+    await mongoose.models.Conversation.create({
+      ...scope,
+      endpoint: EModelEndpoint.openAI,
+      ...conversation,
+    });
     const row = await Message.create({ ...scope, ...message, messageId: 'protected' });
     await expect(
       createMessageMethods(mongoose).deleteMessage({ ...scope, messageId: 'protected' }),
