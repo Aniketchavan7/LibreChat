@@ -32,6 +32,8 @@ export interface ListedHook {
   id: number;
   url: string;
   events: string[];
+  /** Whether GitHub delivers through it; someone can turn one off there. */
+  active: boolean;
 }
 
 /** What a webhook is made or changed to deliver, and where. Never logged. */
@@ -212,7 +214,7 @@ export function createTokenClient(
         const events = Array.isArray(entry.events)
           ? entry.events.filter((event): event is string => typeof event === 'string')
           : [];
-        hooks.push({ id: entry.id, url, events });
+        hooks.push({ id: entry.id, url, events, active: entry.active !== false });
       }
       return { ok: true, value: hooks };
     },

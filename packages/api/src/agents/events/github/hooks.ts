@@ -159,7 +159,12 @@ export function gitHubTokenHooks(client: TokenClient, store: TokenStore): TokenH
     if (found) {
       // Asked to match every time it is found by address alone: its secret may be an old one.
       // Also when it posts elsewhere: the deployment's address changed since it was made.
-      if (!same(found.events, events) || stored?.id !== found.id || found.url !== spec.url) {
+      if (
+        !same(found.events, events) ||
+        stored?.id !== found.id ||
+        found.url !== spec.url ||
+        !found.active
+      ) {
         const updated = await ask(() =>
           client.update(token, target, found.id, { ...spec, events }),
         );
@@ -198,6 +203,14 @@ export function gitHubTokenHooks(client: TokenClient, store: TokenStore): TokenH
     const wanted = withWatched(wantedHooks(subscriptions), watched);
     const spec = { url: store.ingress(id), secret: held.secret };
     const stored = new Map(held.hooks.map((hook) => [hook.target, hook]));
+    // A target about to get a webhook is recorded first, so one GitHub makes is always findable
+    // (by its address) even if this pass stops before it saves what it did.
+    const added = [...wanted]
+      .filter(([target]) => !stored.has(target))
+      .map(([target, events]): StoredHook => ({ target, events, status: 'pending' }));
+    if (added.length > 0) {
+      await store.settle(id, [...held.hooks, ...added], -1);
+    }
     const next: StoredHook[] = [];
     for (const [target, events] of wanted) {
       next.push(await place(held.token, target, events, stored.get(target), spec));

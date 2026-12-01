@@ -26,7 +26,10 @@ type Call = { method: string; path: string; body?: Record<string, unknown> };
  * hooks held in memory, answered the way GitHub answers them.
  */
 function fakeGitHub(options: { admin?: boolean; forbidden?: string[]; down?: boolean } = {}) {
-  const hooks = new Map<string, Array<{ id: number; config: { url: string }; events: string[] }>>();
+  const hooks = new Map<
+    string,
+    Array<{ id: number; config: { url: string }; events: string[]; active: boolean }>
+  >();
   const calls: Call[] = [];
   let next = 100;
   const json = (status: number, body: unknown) =>
@@ -71,7 +74,12 @@ function fakeGitHub(options: { admin?: boolean; forbidden?: string[]; down?: boo
       if (held.some((hook) => hook.config.url === config.url)) {
         return json(422, { message: 'Hook already exists on this repository' });
       }
-      const made = { id: next++, config: { url: config.url }, events: body?.events as string[] };
+      const made = {
+        id: next++,
+        config: { url: config.url },
+        events: body?.events as string[],
+        active: true,
+      };
       held.push(made);
       return json(201, made);
     }
@@ -79,6 +87,7 @@ function fakeGitHub(options: { admin?: boolean; forbidden?: string[]; down?: boo
     if (found == null) return json(404, { message: 'Not Found' });
     if (method === 'PATCH') {
       found.events = body?.events as string[];
+      found.active = body?.active !== false;
       return json(200, found);
     }
     held.splice(held.indexOf(found), 1);
@@ -214,6 +223,41 @@ describe('reconciling a token connection webhooks', () => {
     ];
     subs[0].repositories = ['octo/gears'];
     await open(github, tokens).reconcile(ID);
+    expect(github.hooks.get('octo/widgets')).toEqual([]);
+  });
+
+  it('turns a webhook back on that someone turned off at GitHub', async () => {
+    const github = fakeGitHub();
+    const { tokens } = store([
+      { events: ['github.check_suite.completed'], repositories: ['octo/widgets'] },
+    ]);
+    await open(github, tokens).reconcile(ID);
+    const [made] = github.hooks.get('octo/widgets') ?? [];
+    made.active = false;
+    await open(github, tokens).reconcile(ID);
+    expect(made.active).toBe(true);
+  });
+
+  it('records a target before making its webhook, so a pass that stops before saving leaves it findable', async () => {
+    const github = fakeGitHub();
+    const { tokens, saved } = store([
+      { events: ['github.check_suite.completed'], repositories: ['octo/widgets'] },
+    ]);
+    // The pass stops right after GitHub makes the webhook: the final save never happens.
+    const stopping: TokenStore = {
+      ...tokens,
+      settle: async (id, hooks, revision) => {
+        if (revision !== -1) throw new Error('stopped');
+        return tokens.settle(id, hooks, revision);
+      },
+    };
+    await expect(open(github, stopping).reconcile(ID)).rejects.toThrow('stopped');
+    expect(saved.hooks).toEqual([
+      { target: 'octo/widgets', events: ['check_suite'], status: 'pending' },
+    ]);
+    // Withdrawn now: the webhook GitHub made is still found, by its address, and deleted.
+    saved.removing = true;
+    await expect(open(github, tokens).reconcile(ID)).resolves.toBe(true);
     expect(github.hooks.get('octo/widgets')).toEqual([]);
   });
 

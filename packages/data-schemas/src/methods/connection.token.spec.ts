@@ -119,6 +119,10 @@ describe('a GitHub token connection', () => {
     );
     await expect(connections.pending(10, 6 * 60 * 60 * 1000)).resolves.toEqual([first.id]);
     await expect(connections.pending(10)).resolves.toEqual([]);
+    // A suspended one waits until it is resumed: it holds no place in the queue.
+    await connections.bump(first.id);
+    await as('tenant-a', () => connections.mark(first.id, 'suspended'));
+    await expect(connections.pending(10, 6 * 60 * 60 * 1000)).resolves.toEqual([]);
     const shown = await as('tenant-a', () => connections.hooks([first.id, second.id]));
     expect(shown.get(first.id)).toEqual([
       { target: 'octo/widgets', events: ['check_suite'], status: 'active' },
@@ -131,7 +135,8 @@ describe('a GitHub token connection', () => {
     const connection = await added('tenant-a');
     await expect(as('tenant-b', () => connections.withdraw(connection.id))).resolves.toBeNull();
     const withdrawn = await as('tenant-a', () => connections.withdraw(connection.id));
-    expect(withdrawn).toMatchObject({ id: connection.id, removing: true });
+    // Suspended in the same write, so nothing queued or paused can start a run through it.
+    expect(withdrawn).toMatchObject({ id: connection.id, removing: true, status: 'suspended' });
     await expect(connections.pending(10)).resolves.toEqual([connection.id]);
     // Its address stops taking deliveries: the receiver sees it being removed.
     await expect(connections.secrets(connection.id)).resolves.toMatchObject({

@@ -742,7 +742,9 @@ export function createConnections(mongoose: typeof import('mongoose')): Connecti
   async function withdraw(id: string): Promise<Connection | null> {
     const row = await Model.findOneAndUpdate(
       { id, kind: 'github_token', ...mine() },
-      { $set: { removing: true }, $inc: { desired: 1 } },
+      // Suspended in the same write: a delivery queued or a run paused before it cannot start
+      // through it, whatever is left to clean up at GitHub.
+      { $set: { removing: true, status: 'suspended' }, $inc: { desired: 1 } },
       { new: true },
     ).lean<ConnectionRecord>();
     return found(row);
@@ -755,10 +757,16 @@ export function createConnections(mongoose: typeof import('mongoose')): Connecti
       Model.find(
         {
           kind: 'github_token',
+          // A suspended one waits until it is resumed, unless it is being removed.
           $or: [
             { removing: true },
-            { $expr: { $gt: [{ $ifNull: ['$desired', 0] }, { $ifNull: ['$applied', 0] }] } },
-            ...stale,
+            {
+              status: 'active',
+              $or: [
+                { $expr: { $gt: [{ $ifNull: ['$desired', 0] }, { $ifNull: ['$applied', 0] }] } },
+                ...stale,
+              ],
+            },
           ],
         },
         { id: 1 },
