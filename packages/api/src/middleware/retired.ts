@@ -8,7 +8,8 @@ export function withRetiredEndpointGuard(handle: RequestHandler): RequestHandler
       (typeof endpoint === 'string' && isRetiredEndpoint(endpoint)) ||
       (typeof endpointType === 'string' && isRetiredEndpoint(endpointType))
     ) {
-      return res.status(410).json({ message: 'This chat endpoint has been retired' });
+      res.status(410).json({ message: 'This chat endpoint has been retired' });
+      return;
     }
     return handle(req, res, next);
   };
